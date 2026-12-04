@@ -1,5 +1,5 @@
 /**
- * minna.js — みんなのラジオ局（NEON WAVE RADIO / minna-radio）の音声を、せかいつなぐラジオで流す  v1.2.0
+ * minna.js — みんなのラジオ局（NEON WAVE RADIO / minna-radio）の音声を、せかいつなぐラジオで流す  v1.2.1
  *
  *  ・みんなのラジオ局の GAS に直接つなぎ、その人が聴ける曲・ポッドキャストだけを一覧表示
  *    （公開範囲：非公開／指定した会員／会員全員 は、みんなのラジオ局側でチェックされます）
@@ -7,6 +7,7 @@
  *  ・Drive に保存した音声と外部URL（CORS対応）の音声は、スピーカーと「録音アーカイブ」の両方に流れます
  *  ・YouTube 登録の曲は埋め込みプレーヤーで再生（YouTube の仕組み上、録音アーカイブには入りません）
  *  ・翻訳の読み上げ中は自動で音量を下げ（ダッキング）、曲の間はマイクで聞き取らない（歌詞を翻訳しない）
+ *  ・v1.2.1 ポッドキャストを流している間もマイクで聞き取らない設定（holdPod）を曲とは別に追加
  *  ・曲が始まったら、番組の字幕に「🎵 いま流れている曲」を知らせる（聴いている人は「🎧 一緒に聴く」で再生）
  */
 (function () {
@@ -80,7 +81,7 @@
     route: '',          // 'graph'（録音に入る）/ 'plain'（スピーカーのみ）/ 'yt'
     tts: false,
     volume: M.VOLUME,
-    opts: Object.assign({ hold: true, duck: true, notify: true, autonext: true }, (() => {
+    opts: Object.assign({ hold: true, holdPod: true, duck: true, notify: true, autonext: true }, (() => {
       try { return JSON.parse(localStorage.getItem(OPTS_KEY) || '{}'); } catch (e) { return {}; }
     })())
   };
@@ -136,8 +137,17 @@
   function setHold() {
     const mic = state.hooks.mic;
     if (!mic) return;
-    const on = !!(state.opts.hold && state.playing && !state.paused);
-    if (on && !mic.musicHold && mic.running && !setHold.told) { setHold.told = true; toast('🎵 曲の間はマイクの聞き取り（翻訳）を止めています。話すときは ⏸ で一時停止してください'); }
+    const isPod = !!(state.cur && state.cur.kind === 'podcast');
+    const want = isPod ? state.opts.holdPod : state.opts.hold;
+    const on = !!(want && state.playing && !state.paused);
+    const key = isPod ? 'pod' : 'song';
+    setHold.told = setHold.told || {};
+    if (on && !mic.musicHold && mic.running && !setHold.told[key]) {
+      setHold.told[key] = true;
+      toast(isPod
+        ? '🎙 ポッドキャストの間はマイクの聞き取り（翻訳）を止めています。話すときは ⏸ で一時停止してください'
+        : '🎵 曲の間はマイクの聞き取り（翻訳）を止めています。話すときは ⏸ で一時停止してください');
+    }
     mic.musicHold = on;
   }
 
@@ -508,7 +518,7 @@
     $('#minna-q').oninput = renderList;
     $('#minna-btn-all').onclick = () => startList(currentList(), 0);
     $('#minna-btn-shuffle').onclick = () => startList(currentList(), 0, true);
-    [['hold', '#minna-opt-hold'], ['duck', '#minna-opt-duck'], ['notify', '#minna-opt-notify'], ['autonext', '#minna-opt-autonext']].forEach(([k, sel]) => {
+    [['hold', '#minna-opt-hold'], ['holdPod', '#minna-opt-holdpod'], ['duck', '#minna-opt-duck'], ['notify', '#minna-opt-notify'], ['autonext', '#minna-opt-autonext']].forEach(([k, sel]) => {
       const el = $(sel);
       el.checked = !!state.opts[k];
       el.onchange = () => {
