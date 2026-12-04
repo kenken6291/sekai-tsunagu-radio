@@ -1,5 +1,6 @@
 /**
  * audio.js — マイク入力（途切れに強いVAD）/ WAV化 / TTS再生キュー / アーカイブ録音 / Gemini Live セッション
+ * v1.2.0 みんなのラジオ局の曲を流している間のマイク抑止（musicHold）・TTS再生イベント（BGMの音量を下げる用）
  */
 (function () {
   const TARGET_RATE = 16000;
@@ -90,6 +91,7 @@
       this.mode = 'auto';         // auto(自動区切り) / manual(手動：開始〜送信ボタン)
       this.running = false;
       this.suppressed = false;    // TTS再生中は入力を抑止（ハウリング・自己翻訳防止）
+      this.musicHold = false;     // みんなのラジオ局の曲を流している間は入力を抑止（歌詞を翻訳しない）
       this.state = 'idle';
       this.onSegment = null;      // (wavB64, ms) => void
       this.onLevel = null;        // (rms) => void
@@ -141,8 +143,9 @@
       const ms = f32.length / rate * 1000;
       let sum = 0; for (let i = 0; i < f32.length; i++) sum += f32[i] * f32[i];
       const rms = Math.sqrt(sum / f32.length);
-      if (this.onLevel) this.onLevel(this.suppressed ? 0 : rms);
-      if (this.suppressed) return;
+      const hold = this.suppressed || this.musicHold;
+      if (this.onLevel) this.onLevel(hold ? 0 : rms);
+      if (hold) return;
       const pcm = downsample(f32, rate);
       if (this.liveSink) { this.liveSink(pcm); return; } // Liveモード中はサーバー側VADに任せる
 
@@ -209,6 +212,7 @@
       const item = this.queue.shift();
       if (this.mic && this.suppressMic) this.mic.suppressed = true;
       if (this.onChange) this.onChange(true, item);
+      window.dispatchEvent(new CustomEvent('tts-playing', { detail: { on: true } }));
       try {
         if (item.pcm) await this._playPcm(item.pcm.base64, item.pcm.sampleRate);
         else if (item.text) await this._speakBrowser(item.text, item.lang);
@@ -216,6 +220,7 @@
       if (this.mic) setTimeout(() => { if (!this.playing) this.mic.suppressed = false; }, 250);
       this.playing = false;
       if (this.onChange) this.onChange(false, item);
+      if (!this.queue.length) window.dispatchEvent(new CustomEvent('tts-playing', { detail: { on: false } }));
       this._next();
     },
     async _playPcm(b64, rate) {
@@ -244,7 +249,7 @@
   };
 
   /* =========================================================
-   * アーカイブ録音（マイク＋TTS をミックス）
+   * アーカイブ録音（マイク＋TTS＋みんなのラジオ局の曲 をミックス）
    * ========================================================= */
   const Recorder = {
     rec: null, chunks: [], startedAt: 0,

@@ -1,5 +1,6 @@
 /**
  * app.js — 画面制御（認証 / ホーム / スタジオ / 公開設定 / 共有 / アーカイブ / 設定 / ガイド）
+ * v1.2.0 みんなのラジオ局の音声を流す（js/minna.js と連携：曲名の字幕・🎧 一緒に聴く）
  */
 (function () {
   const C = window.APP_CONFIG;
@@ -103,6 +104,7 @@
     $$('.voice-select').forEach(s => s.innerHTML = VOICES.map(v => `<option>${v}</option>`).join(''));
     window.Background.init();
     bindAll();
+    if (window.Minna) window.Minna.init({ toast, mic: state.mic, onTrackStart: announceTrack });
     updateChips();
 
     if (!localStorage.getItem('stradio_guide_noshow')) setTimeout(() => openDlg('#dlg-guide'), 600);
@@ -313,6 +315,7 @@
     if (state.live) { state.live.close(); state.live = null; state.mic.liveSink = null; $('#btn-live').textContent = '接続'; }
     state.mic.stop(); updateMicBtn();
     Player.clear();
+    if (window.Minna) window.Minna.stop();
     if (Recorder.active) toast('録音中でした。アーカイブ保存は行われていません', 'err');
     state.room = null;
   }
@@ -332,7 +335,7 @@
         if (state.seen.has(l.lineId)) return;
         state.seen.add(l.lineId);
         addLine(l);
-        if (!initial && l.userId !== state.user.userId && $('#tts-incoming').checked) speakLine(l);
+        if (!initial && l.userId !== state.user.userId && $('#tts-incoming').checked && !musicMeta(l)) speakLine(l);
       });
       if (r.lines.length) updateConnections();
     } catch (e) {
@@ -351,8 +354,47 @@
     return null;
   }
 
+  /** みんなのラジオ局の曲のお知らせ行なら {trackId,title,kind} を返す */
+  function musicMeta(l) {
+    const raw = l && l.translations && l.translations._music;
+    if (!raw) return null;
+    try { const m = typeof raw === 'string' ? JSON.parse(raw.replace(/^'/, '')) : raw; return m && m.trackId ? m : null; } catch (e) { return null; }
+  }
+
+  function addMusicLine(l, m, el) {
+    el.className = 'sub music ' + (l.userId === state.user.userId ? 'mine' : '');
+    el.dataset.id = l.lineId;
+    const time = new Date(l.createdAt).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
+    const mine = l.userId === state.user.userId;
+    el.innerHTML = `
+      <div class="who">📻 ${esc((window.Minna && window.Minna.name) || 'みんなのラジオ局')} · ${esc(l.nickname)} · ${time}</div>
+      <div class="tr">${esc(l.srcText)}</div>
+      ${mine ? '' : '<div class="along"><button class="btn sm accent" type="button">🎧 一緒に聴く</button></div>'}`;
+    if (!mine) $('.along button', el).onclick = () => window.Minna && window.Minna.listenAlong(m);
+    $('#subs').appendChild(el);
+    $('#subs').scrollTop = $('#subs').scrollHeight;
+  }
+
+  /** 曲が始まったら番組の字幕でお知らせ（主催者のみ・設定でON） */
+  async function announceTrack(t, o) {
+    if (!state.room || !state.room.isOwner || !o.notify) return;
+    const text = t.kind === 'podcast'
+      ? `🎙 いま流れているエピソード：${t.showName ? t.showName + '「' + t.title + '」' : t.title}`
+      : `🎵 いま流れている曲：${t.title}${t.artist ? ' / ' + t.artist : ''}`;
+    try {
+      const res = await Gas.call('postLine', {
+        roomId: state.room.roomId, srcLang: myLang(), srcText: text, kind: 'music',
+        translations: { _music: JSON.stringify({ trackId: t.id, title: t.title, kind: t.kind }) }
+      });
+      state.seen.add(res.line.lineId);
+      addLine(res.line);
+    } catch (e) { console.warn('曲名のお知らせに失敗', e.message); }
+  }
+
   function addLine(l, pendingEl) {
     state.lines.push(l);
+    const m = musicMeta(l);
+    if (m) return addMusicLine(l, m, pendingEl || document.createElement('div'));
     const el = pendingEl || document.createElement('div');
     el.className = 'sub ' + (l.userId === state.user.userId ? 'mine ' : '') + (l.kind || 'speech');
     el.dataset.id = l.lineId;
@@ -413,12 +455,13 @@
   }
 
   function contextText(n = 4) {
-    return state.lines.slice(-n).map(l => `${l.nickname}: ${l.srcText}`).join('\n');
+    return state.lines.filter(l => !musicMeta(l)).slice(-n).map(l => `${l.nickname}: ${l.srcText}`).join('\n');
   }
   function transcriptText() {
     return state.lines.map(l => {
       const t = new Date(l.createdAt).toLocaleTimeString('ja-JP');
-      const tr = Object.entries(l.translations || {}).map(([k, v]) => `  [${k}] ${v}`).join('\n');
+      if (musicMeta(l)) return `[${t}] ${l.srcText}`;
+      const tr = Object.entries(l.translations || {}).filter(([k]) => k[0] !== '_').map(([k, v]) => `  [${k}] ${v}`).join('\n');
       return `[${t}] ${l.nickname}(${l.srcLang}): ${l.srcText}${tr ? '\n' + tr : ''}`;
     }).join('\n');
   }

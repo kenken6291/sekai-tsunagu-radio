@@ -195,3 +195,28 @@ summary { cursor: pointer; color: var(--muted); font-size: 13px; margin-bottom: 
   .btn { font-size: 14px; padding: 9px 12px; }
   .subs { max-height: 40vh; }
 }
+
+/* ===== v1.2.0 みんなのラジオ局の音声を流す ===== */
+.dock { max-height: calc(100vh - 110px); overflow-y: auto; }
+.minna-bar { border-top: 1px dashed var(--line); padding-top: 8px; margin-top: 4px; }
+.minna-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
+.minna-now { flex: 1 1 360px; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 6px 10px; border-radius: 12px; background: rgba(244,114,182,.08); border: 1px solid rgba(244,114,182,.35); }
+.minna-title { flex: 1 1 160px; min-width: 0; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.minna-title small { font-size: 11px; margin-left: 4px; }
+.minna-ctl { display: flex; align-items: center; gap: 4px; }
+.minna-ctl .btn.sm { padding: 4px 8px; }
+.minna-vol { display: inline-flex; align-items: center; gap: 2px; margin: 0; color: var(--text); }
+.minna-vol input[type=range] { width: 80px; margin: 0; padding: 0; }
+.minna-progress { flex-basis: 100%; height: 3px; border-radius: 2px; background: rgba(255,255,255,.12); overflow: hidden; }
+.minna-progress div { height: 100%; width: 0; background: linear-gradient(90deg, var(--pink), var(--pri)); transition: width .3s linear; }
+.minna-yt { position: relative; width: 100%; max-width: 320px; aspect-ratio: 16 / 9; margin-top: 8px; border-radius: 10px; overflow: hidden; background: #000; }
+.minna-yt iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.minna-filter { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
+.minna-filter select, .minna-filter input { flex: 1 1 200px; margin: 0; }
+.minna-list { max-height: 46vh; overflow-y: auto; }
+.minna-item .minna-ic { font-size: 18px; }
+.minna-item b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.minna-item.now { border-color: var(--pink); background: rgba(244,114,182,.12); }
+.sub.music { border-left-color: var(--pink); background: rgba(244,114,182,.10); }
+.sub.music .tr { font-size: 17px; }
+.sub .along { margin-top: 6px; }

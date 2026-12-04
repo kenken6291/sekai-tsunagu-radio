@@ -5,7 +5,7 @@
  */
 window.APP_CONFIG = {
   APP_NAME: 'せかいつなぐラジオ',
-  VERSION: 'v1.1.0',
+  VERSION: 'v1.2.0',
 
   // GAS ウェブアプリURL（https://script.google.com/macros/s/xxxx/exec）
   GAS_URL: 'https://script.google.com/macros/s/AKfycbyvP5aMvll0-0wVq6qzE1ydyxN8DMqaBEIQcLd9cUR8H00_Gauo9zDVDZL88HAXWMg3/exec',
@@ -40,6 +40,19 @@ window.APP_CONFIG = {
     maxSegmentSec: 30,     // 1区切りの最大長（超えたら自動で送信）
     preRollMs: 400,        // 話し始めの頭切れ防止バッファ
     threshold: 0.018       // 音量しきい値（RMS）
+  },
+
+  // みんなのラジオ局（NEON WAVE RADIO / minna-radio）連携
+  // ・同じ kenken6291.github.io 上のサイトなので、みんなのラジオ局でログイン済みならそのまま使えます
+  // ・公開範囲（非公開／指定した会員／会員全員）はみんなのラジオ局の設定がそのまま適用されます
+  MINNA_RADIO: {
+    NAME: 'みんなのラジオ局',
+    GAS_URL: 'https://script.google.com/macros/s/AKfycbw_aR-6dDuVc0mjwSHuHzynUnNM27i1CqOy2ayHE_VEpCIb1sYNQGndBLf9yQM4zu65/exec',
+    APP_URL: 'https://kenken6291.github.io/minna-radio/',
+    SESSION_KEY: 'nwr_session',   // みんなのラジオ局と共通のログイン情報
+    GAS_URL_KEY: 'nwr_gas_url',   // みんなのラジオ局で接続先を切り替えている場合はそちらを優先
+    DUCK_LEVEL: 0.25,             // 翻訳読み上げ中のBGM音量（0〜1）
+    VOLUME: 0.7                   // 曲の音量の初期値（0〜1）
   },
 
   // 字幕の受信間隔（ミリ秒）

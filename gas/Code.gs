@@ -1,6 +1,7 @@
 /**
  * せかいつなぐラジオ - バックエンド (Google Apps Script)
- * v1.0.0
+ * v1.1.0
+ *   v1.1.0 字幕の種類に「music」（みんなのラジオ局の曲のお知らせ）を追加
  *
  * 初回セットアップ：
  *   1. スプレッドシートを新規作成 → 拡張機能 → Apps Script でこのファイルを貼り付け
@@ -14,7 +15,7 @@
  *   ※ コードを変更したら「デプロイを管理 → 編集 → バージョン：新バージョン」で再デプロイが必要
  */
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 const APP_NAME = 'せかいつなぐラジオ';
 const SESSION_TTL_SEC = 6 * 60 * 60;      // 6時間
 const MAX_FAIL = 5;                        // ログイン失敗でロック
@@ -458,7 +459,7 @@ function postLine_(req, sess) {
     roomId: r.roomId, userId: sess.userId, nickname: u.nickname, country: u.country,
     srcLang: clean_(req.srcLang, 8), srcText: text,
     translationsJson: JSON.stringify(tr),
-    kind: ['speech', 'narration', 'ai', 'system'].indexOf(req.kind) >= 0 ? req.kind : 'speech',
+    kind: ['speech', 'narration', 'ai', 'system', 'music'].indexOf(req.kind) >= 0 ? req.kind : 'speech',
     createdAt: Date.now()
   };
   withLock_(() => appendObj_(sheet_(SH.LINES), line));

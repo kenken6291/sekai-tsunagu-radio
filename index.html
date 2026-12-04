@@ -228,6 +228,27 @@
             <select id="live-target"></select>
             <button class="btn sm" id="btn-live">接続</button>
           </div>
+          <!-- みんなのラジオ局の音声を流す -->
+          <div class="minna-bar">
+            <div class="minna-row">
+              <button class="btn sm accent" id="btn-minna-open" type="button" title="みんなのラジオ局の曲・番組を選んで流す">📻 みんなのラジオ局</button>
+              <span id="minna-login-state" class="hint"></span>
+              <div class="minna-now" id="minna-now" hidden>
+                <div class="minna-title" id="minna-now-box"><span id="minna-now-icon">🎵</span> <b id="minna-now-title"></b> <small id="minna-now-sub" class="hint"></small></div>
+                <div class="minna-ctl">
+                  <button class="btn sm" id="minna-btn-prev" type="button" title="前へ">⏮</button>
+                  <button class="btn sm primary" id="minna-btn-play" type="button" title="再生／一時停止">▶</button>
+                  <button class="btn sm" id="minna-btn-next" type="button" title="次へ">⏭</button>
+                  <button class="btn sm ghost" id="minna-btn-stop" type="button" title="停止">⏹</button>
+                  <span id="minna-now-time" class="hint">--:--</span>
+                  <label class="minna-vol" title="曲の音量">🔊<input type="range" id="minna-vol" min="0" max="100" step="1"></label>
+                </div>
+                <div class="minna-progress"><div id="minna-prog-bar"></div></div>
+              </div>
+            </div>
+            <div id="minna-yt" class="minna-yt" hidden></div>
+          </div>
+        </div>
         </div>
       </div>
     </section>
@@ -395,6 +416,52 @@
     </div>
   </dialog>
 
+  <!-- ===== モーダル：みんなのラジオ局の音声を流す ===== -->
+  <dialog id="dlg-minna" class="dlg">
+    <div class="dlg-body">
+      <h2>📻 みんなのラジオ局の音声を流す</h2>
+      <p class="hint">みんなのラジオ局（NEON WAVE RADIO）に登録した曲・ポッドキャストを、この番組で流せます。表示されるのは<b>あなたが聴ける音声だけ</b>です（公開範囲はみんなのラジオ局の設定のまま）。</p>
+
+      <div id="minna-login">
+        <p class="hint">みんなのラジオ局の<b>メールアドレスとパスワード</b>でログインしてください。みんなのラジオ局でログイン済みなら、この画面は出ません。</p>
+        <form id="minna-form-login" autocomplete="on">
+          <label>メールアドレス<input name="email" type="email" required autocomplete="username"></label>
+          <label>パスワード<span class="pw-wrap"><input name="password" type="password" required autocomplete="current-password"></span></label>
+          <button class="btn primary" id="minna-btn-login" type="submit">ログイン</button>
+        </form>
+        <p class="hint">会員登録・パスワードの再発行は <a class="link minna-app-link" target="_blank" rel="noopener">みんなのラジオ局</a> で行えます。</p>
+      </div>
+
+      <div id="minna-main" hidden>
+        <div class="ctl-row small">
+          <span>👤 <b id="minna-who"></b></span>
+          <button class="btn sm ghost" id="minna-btn-reload" type="button">🔄 再読み込み</button>
+          <button class="btn sm ghost" id="minna-btn-logout" type="button">ログアウト</button>
+        </div>
+        <div class="minna-filter">
+          <select id="minna-source" title="一覧の種類"></select>
+          <input id="minna-q" type="search" placeholder="🔍 タイトル・アーティスト・番組名で絞り込み">
+        </div>
+        <div class="ctl-row small">
+          <button class="btn sm primary" id="minna-btn-all" type="button">▶ この一覧を順番に流す</button>
+          <button class="btn sm" id="minna-btn-shuffle" type="button">🔀 シャッフルで流す</button>
+          <span id="minna-count" class="hint"></span>
+        </div>
+        <div id="minna-list" class="list minna-list"></div>
+
+        <h3>流し方</h3>
+        <label class="check"><input type="checkbox" id="minna-opt-hold"> 曲を流している間はマイクで聞き取らない（歌詞を翻訳しない）</label>
+        <label class="check"><input type="checkbox" id="minna-opt-duck"> 翻訳の読み上げ中は曲の音量を下げる</label>
+        <label class="check"><input type="checkbox" id="minna-opt-notify"> 曲が始まったら字幕で曲名を知らせる（聴いている人は「🎧 一緒に聴く」で再生できます）</label>
+        <label class="check"><input type="checkbox" id="minna-opt-autonext"> 終わったら続けて次を流す</label>
+        <p class="hint">※ Google Drive の音声は「⏺ 録音してアーカイブ」に一緒に録音されます。YouTube 登録の曲は埋め込み再生のため録音には入りません。<br>※ 配信・録音してよい音源（自作曲・AI作曲・許可を得た曲など）だけを流してください。</p>
+      </div>
+      <div class="dlg-actions">
+        <button class="btn" data-close>閉じる</button>
+      </div>
+    </div>
+  </dialog>
+
   <!-- ===== モーダル：使い方ガイド ===== -->
   <dialog id="dlg-guide" class="dlg">
     <div class="dlg-body guide">
@@ -403,6 +470,7 @@
         <button class="tab active" data-guide="g1">① 登録〜ログイン</button>
         <button class="tab" data-guide="g2">② マイクと会話のコツ</button>
         <button class="tab" data-guide="g3">③ 家族・友人に限定公開＆LINE共有</button>
+        <button class="tab" data-guide="g4">④ みんなのラジオ局の音声を流す</button>
       </div>
       <div class="guide-pane" id="g1">
         <ol class="steps">
@@ -434,6 +502,16 @@
           <li>⏺ 録音したアーカイブは、許可メンバーなら後からいつでも聞き直せます。</li>
         </ol>
       </div>
+      <div class="guide-pane" id="g4" hidden>
+        <ol class="steps">
+          <li>スタジオ（自分の番組）の下にある <b>📻 みんなのラジオ局：🎵 曲・番組を選んで流す</b> を押します。</li>
+          <li>はじめての時は、<b>みんなのラジオ局のメールアドレスとパスワード</b>でログインします（みんなのラジオ局でログイン済みなら不要）。</li>
+          <li>「曲（すべて）」「番組」「ライブラリ」「再生リスト」から選び、<b>▶</b> でその曲から流します。<b>＋</b> は再生リストの最後に追加。</li>
+          <li>流している間は、スタジオの再生バーで ⏮ ⏯ ⏭ ⏹ と音量を操作できます。翻訳の読み上げ中は自動で音量が下がります。</li>
+          <li><b>⏺ 録音してアーカイブ</b> 中に流すと、曲も一緒に録音されます（YouTube 登録の曲は除く）。</li>
+          <li>曲が始まると字幕に「🎵 いま流れている曲」が出ます。聴いている人が <b>🎧 一緒に聴く</b> を押すと、その人のブラウザでも流れます。※その曲がみんなのラジオ局で<b>その人にも公開</b>されている必要があります。</li>
+        </ol>
+      </div>
       <div class="dlg-actions">
         <label class="check"><input type="checkbox" id="guide-noshow"> 次回から自動で表示しない</label>
         <button class="btn primary" data-close>はじめる</button>
@@ -448,6 +526,7 @@
   <script src="js/api.js"></script>
   <script src="js/audio.js"></script>
   <script src="js/globe.js"></script>
+  <script src="js/minna.js"></script>
   <script src="js/app.js"></script>
   <script src="growth.js" data-site="radio"></script>
 </body>
