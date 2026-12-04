@@ -197,7 +197,6 @@ summary { cursor: pointer; color: var(--muted); font-size: 13px; margin-bottom: 
 }
 
 /* ===== v1.2.0 みんなのラジオ局の音声を流す ===== */
-.dock { max-height: calc(100vh - 110px); overflow-y: auto; }
 .minna-bar { border-top: 1px dashed var(--line); padding-top: 8px; margin-top: 4px; }
 .minna-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
 .minna-now { flex: 1 1 360px; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 6px 10px; border-radius: 12px; background: rgba(244,114,182,.08); border: 1px solid rgba(244,114,182,.35); }
@@ -256,3 +255,16 @@ body.obs #pl-subs .empty { display: none; }
 body.obs-clear { background: transparent !important; }
 body.obs-clear #bg-layer { display: none !important; }
 .obs-start { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: rgba(2,6,23,.75); }
+
+/* ===== v1.4.1 スタジオの配置：操作パネルが字幕・番組名を覆わないように ===== */
+/* スマホ：操作パネルは画面に貼り付けず、字幕の下に並べる（字幕欄は中でスクロール） */
+.dock { position: static; }
+/* PC（横幅1000px以上）：左に字幕、右に操作パネルの2列 */
+@media (min-width: 1000px) {
+  main:has(#view-room:not([hidden])) { max-width: 1440px; }
+  #view-room.studio { display: grid; grid-template-columns: minmax(0, 1fr) minmax(400px, 480px); grid-template-rows: auto 1fr; gap: 0 16px; align-items: start; }
+  #view-room .room-top { grid-column: 1 / -1; }
+  #view-room .subs { grid-column: 1; grid-row: 2; height: calc(100vh - 210px); min-height: 360px; max-height: none; margin-bottom: 0; }
+  #view-room .dock { grid-column: 2; grid-row: 2; position: sticky; top: 84px; bottom: auto; max-height: calc(100vh - 210px); min-height: 360px; overflow-y: auto; }
+  #view-room .minna-now { flex-basis: 100%; }
+}
