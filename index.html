@@ -160,6 +160,33 @@
       </div>
     </section>
 
+    <!-- ===== 一般公開の番組を聴く（ログイン不要） ===== -->
+    <section class="view studio" id="view-listen" hidden>
+      <div class="room-top card glass">
+        <div class="room-title">
+          <div id="pl-title">読み込み中…</div>
+          <div class="room-meta">
+            <span class="badge public">🌐 一般公開</span>
+            <span class="badge onair" id="pl-onair" hidden>● ON AIR</span>
+            <span class="badge" id="pl-listeners" hidden></span>
+          </div>
+          <div class="hint" id="pl-desc"></div>
+        </div>
+      </div>
+      <div class="subs glass" id="pl-subs" aria-live="polite"><div class="empty">字幕はここに表示されます。</div></div>
+      <div class="dock card glass">
+        <div class="listen-row">
+          <button class="btn primary big" id="pl-btn" type="button">🎧 ラジオを聴く</button>
+          <label class="minna-vol" title="音量">🔊<input type="range" id="pl-vol" min="0" max="100" step="1" value="90"></label>
+        </div>
+        <div id="pl-state" class="vad-state">▶ を押すと、いま配信中の音声が流れます</div>
+        <div class="ctl-row small">
+          <label>字幕の言語 <select id="pl-lang"></select></label>
+        </div>
+        <p class="hint">ログインなしで聴けます。音声は放送より15秒ほど遅れて届きます。番組に参加して話すには <a class="link" id="pl-join" href="./">会員登録・ログイン</a> し、主催者に許可メンバーへ追加してもらってください。</p>
+      </div>
+    </section>
+
     <!-- ===== スタジオ（ルーム） ===== -->
     <section class="view studio" id="view-room" hidden>
       <div class="room-top card glass">
@@ -183,6 +210,15 @@
       <div class="subs glass" id="subs" aria-live="polite"></div>
 
       <div class="dock card glass">
+        <!-- リスナー：配信中の音声を聴く -->
+        <div class="listen-panel" id="listen-panel" hidden>
+          <div class="listen-row">
+            <button class="btn primary big" id="btn-listen" type="button">🎧 ラジオの音声を聴く</button>
+            <label class="minna-vol" title="音量">🔊<input type="range" id="listen-vol" min="0" max="100" step="1" value="90"></label>
+          </div>
+          <div id="listen-state" class="vad-state"></div>
+        </div>
+        <div id="talk-panel">
         <div class="meter-row">
           <div class="meter"><div id="meter-bar"></div></div>
           <div id="vad-state" class="vad-state">マイクはオフです</div>
@@ -204,12 +240,18 @@
           <label>間の許容 <input type="range" id="silence" min="800" max="5000" step="100"> <b id="silence-val"></b></label>
           <label class="check"><input type="checkbox" id="tts-incoming"> 届いた翻訳を読み上げる</label>
         </div>
+        </div>
 
         <div class="host-panel" id="host-panel" hidden>
           <div class="ctl-row">
             <button class="btn danger" id="btn-onair">🔴 ON AIR開始</button>
             <button class="btn" id="btn-record">⏺ 録音してアーカイブ</button>
             <span id="rec-time" class="rec-time" hidden></span>
+          </div>
+          <div class="ctl-row small">
+            <button class="btn sm" id="btn-stream" type="button" title="ON AIR中の音声（マイク・読み上げ・曲）を、聴いている人へ届けます">📡 音声配信 OFF</button>
+            <label class="check"><input type="checkbox" id="stream-auto"> ON AIR開始で音声配信も始める</label>
+            <span id="stream-state" class="hint"></span>
           </div>
           <div class="ctl-row small">
             <span>🎤 AIナレーション：</span>
@@ -333,13 +375,11 @@
   <dialog id="dlg-manage" class="dlg">
     <div class="dlg-body">
       <h2>👥 公開設定</h2>
-      <div class="vis-switch">
-        <div>
-          <div class="vis-label">公開状態</div>
-          <div class="hint">非公開＝自分だけ ／ 限定公開＝下の「許可メンバー」だけが視聴・参加できます</div>
-        </div>
-        <button class="toggle" id="btn-vis-toggle" aria-pressed="false"><span></span></button>
-        <b id="vis-text">非公開</b>
+      <div class="vis-choice" id="vis-choice">
+        <div class="vis-label">公開状態：<b id="vis-text">非公開</b></div>
+        <label class="vis-opt"><input type="radio" name="vis" value="private"> <b>🔒 非公開</b><span class="hint">自分だけ</span></label>
+        <label class="vis-opt"><input type="radio" name="vis" value="limited"> <b>👥 限定公開</b><span class="hint">下の「許可メンバー」だけが視聴・参加（ログインが必要）</span></label>
+        <label class="vis-opt"><input type="radio" name="vis" value="public"> <b>🌐 一般公開</b><span class="hint">リンクを知っている人なら<b>ログインなしで</b>音声と字幕を聴ける（話せるのは主催者と許可メンバーだけ）</span></label>
       </div>
 
       <h3>許可メンバーを追加（登録済み会員から）</h3>
@@ -471,6 +511,7 @@
         <button class="tab" data-guide="g2">② マイクと会話のコツ</button>
         <button class="tab" data-guide="g3">③ 家族・友人に限定公開＆LINE共有</button>
         <button class="tab" data-guide="g4">④ みんなのラジオ局の音声を流す</button>
+        <button class="tab" data-guide="g5">⑤ たくさんの人に聴いてもらう</button>
       </div>
       <div class="guide-pane" id="g1">
         <ol class="steps">
@@ -510,6 +551,17 @@
           <li>流している間は、スタジオの再生バーで ⏮ ⏯ ⏭ ⏹ と音量を操作できます。翻訳の読み上げ中は自動で音量が下がります。</li>
           <li><b>⏺ 録音してアーカイブ</b> 中に流すと、曲も一緒に録音されます（YouTube 登録の曲は除く）。</li>
           <li>曲が始まると字幕に「🎵 いま流れている曲」が出ます。聴いている人が <b>🎧 一緒に聴く</b> を押すと、その人のブラウザでも流れます。※その曲がみんなのラジオ局で<b>その人にも公開</b>されている必要があります。</li>
+          <li><b>📡 音声配信</b> 中なら、流した曲も配信の音声に入るので、聴いている人はそのまま聴けます。</li>
+        </ol>
+      </div>
+      <div class="guide-pane" id="g5" hidden>
+        <ol class="steps">
+          <li><b>主催者</b>：スタジオで <b>🔴 ON AIR開始</b> を押すと、<b>📡 音声配信</b> も始まります（自動で始めたくなければチェックを外す）。マイクの声・AIナレーション・翻訳の読み上げ・みんなのラジオ局の曲が、そのまま聴いている人に届きます。</li>
+          <li>配信中はスタジオの画面を開いたままにしてください（スマホは画面を消さない・充電しながらがおすすめ）。</li>
+          <li><b>家族・友人だけに</b>：👥 公開設定で「限定公開」＋許可メンバーを追加。聴く人はログインして番組を開き、<b>🎧 ラジオの音声を聴く</b> を押します。</li>
+          <li><b>だれでも聴けるように</b>：👥 公開設定で <b>🌐 一般公開</b> を選び、📤 共有 で聴くためのリンクを LINE などで送ります。受け取った人は<b>ログインなし</b>で、リンクを開いて <b>🎧 ラジオを聴く</b> を押すだけです。</li>
+          <li>音声は15秒ほど遅れて届きます。聴いている人数は「👂 ◯人」で表示されます。</li>
+          <li>一般公開は、リンクを知っている人ならだれでも聴けます。個人情報や、配信してよいか分からない曲は流さないでください。</li>
         </ol>
       </div>
       <div class="dlg-actions">

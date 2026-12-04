@@ -5,7 +5,7 @@
  */
 window.APP_CONFIG = {
   APP_NAME: 'せかいつなぐラジオ',
-  VERSION: 'v1.2.0',
+  VERSION: 'v1.3.0',
 
   // GAS ウェブアプリURL（https://script.google.com/macros/s/xxxx/exec）
   GAS_URL: 'https://script.google.com/macros/s/AKfycbyvP5aMvll0-0wVq6qzE1ydyxN8DMqaBEIQcLd9cUR8H00_Gauo9zDVDZL88HAXWMg3/exec',
@@ -55,8 +55,11 @@ window.APP_CONFIG = {
     VOLUME: 0.7                   // 曲の音量の初期値（0〜1）
   },
 
-  // 字幕の受信間隔（ミリ秒）
+  // 字幕の受信間隔（ミリ秒）。音声を聴いている間もこの間隔で受信します
   POLL_MS: 2500,
+
+  // 音声配信：1区切りの長さ（ミリ秒）。短いほど遅れが少なく、長いほどサーバーの負担が軽い（4000〜10000）
+  STREAM_SEG_MS: 6000,
 
   // 言語一覧
   LANGS: {

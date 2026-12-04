@@ -220,3 +220,16 @@ summary { cursor: pointer; color: var(--muted); font-size: 13px; margin-bottom: 
 .sub.music { border-left-color: var(--pink); background: rgba(244,114,182,.10); }
 .sub.music .tr { font-size: 17px; }
 .sub .along { margin-top: 6px; }
+
+/* ===== v1.3.0 音声配信・一般公開 ===== */
+.badge.public { background: rgba(56,189,248,.2); border-color: rgba(56,189,248,.55); }
+.listen-panel { margin-bottom: 10px; padding-bottom: 10px; border-bottom: 1px dashed var(--line); }
+.listen-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 6px; }
+.listen-row .btn.big { flex: 1 1 220px; }
+.listen-row .btn.big.on { background: linear-gradient(135deg, var(--pink), var(--pri2)); }
+.vis-choice { display: grid; gap: 8px; padding: 12px; border-radius: 12px; border: 1px solid var(--line); }
+.vis-opt { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; align-items: center; margin: 0; padding: 8px 10px; border-radius: 10px; background: rgba(2,6,23,.35); color: var(--text); cursor: pointer; }
+.vis-opt input { width: 20px; height: 20px; margin: 0; accent-color: var(--pri); grid-row: span 2; }
+.vis-opt .hint { grid-column: 2; font-size: 12px; }
+#btn-stream.on { background: var(--danger); color: #fff; border: 0; }
+.dock.listen-only #talk-panel { display: none; }

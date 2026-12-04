@@ -1,10 +1,17 @@
 /**
  * app.js — 画面制御（認証 / ホーム / スタジオ / 公開設定 / 共有 / アーカイブ / 設定 / ガイド）
  * v1.2.0 みんなのラジオ局の音声を流す（js/minna.js と連携：曲名の字幕・🎧 一緒に聴く）
+ * v1.3.0 音声配信（主催者の音声を多くの人へ）・🎧 ラジオの音声を聴く・一般公開（?listen=番組ID はログイン不要）
  */
 (function () {
   const C = window.APP_CONFIG;
-  const { Mic, Player, Recorder, LiveSession, blobToB64, b64ToBytes } = window.AudioKit;
+  const { Mic, Player, Recorder, LiveSession, Streamer, StreamPlayer, blobToB64, b64ToBytes } = window.AudioKit;
+  const VIS_LABEL = { private: '🔒 非公開', limited: '👥 限定公開', public: '🌐 一般公開' };
+  const CLIENT_ID = (() => {
+    let c = ''; try { c = localStorage.getItem('stradio_cid') || ''; } catch (e) {}
+    if (!c) { c = Math.random().toString(36).slice(2, 10) + Date.now().toString(36); try { localStorage.setItem('stradio_cid', c); } catch (e) {} }
+    return c;
+  })();
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -21,7 +28,11 @@
     live: null,
     busy: 0,
     trCache: {},
-    recTimer: 0
+    recTimer: 0,
+    // 音声配信（主催者）
+    upQ: [], upBusy: false, streamErr: 0, listeners: 0,
+    // 音声を聴く（リスナー）
+    listening: false, sp: null, after: -1, epoch: '', ttsBefore: null, polling: false
   };
   Player.mic = state.mic;
 
@@ -107,6 +118,8 @@
     if (window.Minna) window.Minna.init({ toast, mic: state.mic, onTrackStart: announceTrack });
     updateChips();
 
+    const listenId = new URLSearchParams(location.search).get('listen');
+    if (listenId) { loadAssets(); return enterPublicListen(listenId); }   // 一般公開：ログイン不要で聴く
     if (!localStorage.getItem('stradio_guide_noshow')) setTimeout(() => openDlg('#dlg-guide'), 600);
     if (!Settings.get().gasUrl) { showView('auth'); toast('最初に ⚙ 設定 でGASのURLを入力してください'); return; }
     loadAssets();
@@ -245,7 +258,7 @@
         <div>
           <div class="t">${esc(r.title)}</div>
           <div class="m">
-            <span class="badge ${r.visibility}">${r.visibility === 'limited' ? '限定公開' : '非公開'}</span>
+            <span class="badge ${esc(r.visibility)}">${VIS_LABEL[r.visibility] || '🔒 非公開'}</span>
             ${r.onAir ? '<span class="badge onair">● ON AIR</span>' : ''}
             ${r.isOwner ? '' : '主催：' + esc(r.ownerNickname) + '　'}${r.langs.map(l => esc(C.LANGS[l] || l)).join('・')}
           </div>
@@ -290,6 +303,10 @@
       renderRoomHeader();
       $('#host-panel').hidden = !r.room.isOwner;
       $('#btn-manage').hidden = !r.room.isOwner;
+      $('#listen-panel').hidden = r.room.isOwner;
+      $('.dock', $('#view-room')).classList.toggle('listen-only', r.room.canPost === false);
+      $('#stream-auto').checked = Settings.get().streamAuto !== false;
+      state.listeners = 0; updateStreamUi(); updateListenUi();
       $('#tts-incoming').checked = Settings.get().ttsIncoming;
       showView('room');
       updateConnections();
@@ -303,7 +320,7 @@
     $('#room-title').textContent = r.title;
     const v = $('#room-vis');
     v.className = 'badge ' + r.visibility;
-    v.textContent = r.visibility === 'limited' ? '👥 限定公開' : '🔒 非公開';
+    v.textContent = VIS_LABEL[r.visibility] || VIS_LABEL.private;
     $('#room-onair').hidden = !r.onAir;
     const b = $('#btn-onair');
     b.textContent = r.onAir ? '⏹ ON AIR終了' : '🔴 ON AIR開始';
@@ -316,20 +333,28 @@
     state.mic.stop(); updateMicBtn();
     Player.clear();
     if (window.Minna) window.Minna.stop();
+    stopStream(); stopListening();
     if (Recorder.active) toast('録音中でした。アーカイブ保存は行われていません', 'err');
     state.room = null;
   }
 
   function startPolling() {
     clearInterval(state.pollTimer);
-    state.pollTimer = setInterval(() => { if (!document.hidden) poll(false); }, C.POLL_MS);
+    // 音声を聴いている間は、画面を消しても受信を続ける
+    state.pollTimer = setInterval(() => { if (!document.hidden || state.listening) poll(false); }, C.POLL_MS);
   }
 
   async function poll(initial) {
-    if (!state.room) return;
+    if (!state.room || state.polling) return;
+    state.polling = true;
     try {
-      const r = await Gas.call('getLines', { roomId: state.room.roomId, since: state.since });
+      const roomId = state.room.roomId;
+      const r = state.listening
+        ? await Gas.call('listen', { roomId, since: state.since, after: state.after, epoch: state.epoch, wantAudio: true, clientId: CLIENT_ID })
+        : await Gas.call('getLines', { roomId, since: state.since });
+      if (!state.room || state.room.roomId !== roomId) return;
       if (state.room.onAir !== r.onAir) { state.room.onAir = r.onAir; renderRoomHeader(); }
+      if (state.listening) handleAudio(r);
       r.lines.forEach(l => {
         state.since = Math.max(state.since, l.createdAt);
         if (state.seen.has(l.lineId)) return;
@@ -339,9 +364,109 @@
       });
       if (r.lines.length) updateConnections();
     } catch (e) {
-      if (e.code === 'SESSION' || /権限/.test(e.message)) { clearInterval(state.pollTimer); handleErr(e); }
+      if (e.code === 'SESSION' || /権限/.test(e.message)) { clearInterval(state.pollTimer); stopListening(); handleErr(e); }
       else console.warn('poll', e.message);
+    } finally { state.polling = false; }
+  }
+
+  /* ---------- 音声を聴く（リスナー） ---------- */
+  function handleAudio(r) {
+    if (!state.sp) return;
+    if (r.epoch && r.epoch !== state.epoch) { state.epoch = r.epoch; state.after = -1; }
+    (r.segments || []).sort((a, b) => a.seq - b.seq).forEach(seg => {
+      if (seg.seq <= state.after) return;
+      state.after = seg.seq;
+      state.sp.push(seg);
+    });
+    updateListenUi(r);
+  }
+  function listenText(r, sp) {
+    if (!r) return '受信を始めています…';
+    const who = typeof r.listeners === 'number' ? ` · 👂 ${r.listeners}人が聴いています` : '';
+    if (r.live) return (sp && sp.buffered > 0.2 ? '🔊 放送中（約15秒遅れ）' : '⏳ 音声を受信中…') + who;
+    if (r.onAir) return '⏳ ON AIR中です。主催者の音声配信を待っています…' + who;
+    return '💤 いまは放送していません。ON AIRになると自動で流れます' + who;
+  }
+  function updateListenUi(r) {
+    const b = $('#btn-listen'); if (!b) return;
+    b.textContent = state.listening ? '⏹ 聴くのをやめる' : '🎧 ラジオの音声を聴く';
+    b.classList.toggle('on', state.listening);
+    $('#listen-state').textContent = state.listening ? listenText(r, state.sp)
+      : (state.room && state.room.onAir ? '● ON AIR中：押すと音声が流れます（約15秒遅れ）' : '押しておくと、ON AIRになったら自動で流れます');
+  }
+  async function startListening() {
+    try {
+      state.sp = new StreamPlayer();
+      state.sp.setVolume(Number($('#listen-vol').value) / 100);
+      await state.sp.start();
+    } catch (e) { state.sp = null; return toast('音声を再生できません：' + e.message, 'err'); }
+    state.listening = true; state.after = -1; state.epoch = '';
+    // 主催者の読み上げは配信の音声に入っているので、二重にならないよう自動読み上げを止める
+    state.ttsBefore = $('#tts-incoming').checked;
+    $('#tts-incoming').checked = false;
+    updateListenUi();
+    poll(false);
+  }
+  function stopListening() {
+    if (state.sp) state.sp.stop();
+    state.sp = null;
+    if (state.listening && state.ttsBefore !== null) $('#tts-incoming').checked = state.ttsBefore;
+    state.listening = false; state.ttsBefore = null;
+    updateListenUi();
+  }
+
+  /* ---------- 音声配信（主催者） ---------- */
+  async function startStream() {
+    if (!state.room || !state.room.isOwner || Streamer.active) return;
+    if (!state.room.onAir) {
+      const r = await Gas.call('setOnAir', { roomId: state.room.roomId, onAir: true });
+      state.room.onAir = r.onAir; renderRoomHeader();
     }
+    state.upQ = []; state.streamErr = 0;
+    await Streamer.start(seg => queueUpload(seg), C.STREAM_SEG_MS || 6000);
+    updateStreamUi();
+    toast(state.mic.running ? '📡 音声配信を始めました' : '📡 音声配信を始めました。🎙 マイクONで声も届きます', 'ok');
+    if (state.room.visibility === 'private') toast('※「非公開」のため、まだ誰も聴けません。👥 公開設定で限定公開か一般公開にしてください');
+  }
+  function stopStream() {
+    if (!Streamer.active) return;
+    Streamer.stop();
+    updateStreamUi();
+  }
+  function queueUpload(seg) {
+    if (!state.room) return;
+    state.upQ.push(seg);
+    if (state.upQ.length > 3) state.upQ.splice(0, state.upQ.length - 3);   // 送信が遅れたら古いものを捨てて追いつく
+    pumpUpload();
+  }
+  async function pumpUpload() {
+    if (state.upBusy) return;
+    state.upBusy = true;
+    while (state.upQ.length && state.room) {
+      const seg = state.upQ.shift();
+      try {
+        const data = await blobToB64(seg.blob);
+        const r = await Gas.call('streamPush', { roomId: state.room.roomId, epoch: seg.epoch, seq: seg.seq, mime: seg.mime, durMs: seg.durMs, data });
+        state.listeners = r.listeners || 0; state.streamErr = 0;
+      } catch (e) {
+        state.streamErr++;
+        console.warn('streamPush', e.message);
+        if (/ON AIR中だけ|作成者だけ|SESSION/.test(e.message + e.code)) { stopStream(); toast('音声配信を止めました：' + e.message, 'err'); break; }
+        if (state.streamErr === 3) toast('音声配信の送信に失敗しています（電波・Wi-Fiを確認してください）', 'err');
+      }
+      updateStreamUi();
+    }
+    state.upBusy = false;
+  }
+  function updateStreamUi() {
+    const b = $('#btn-stream'); if (!b) return;
+    const on = Streamer.active;
+    b.textContent = on ? '📡 音声配信中（押すと停止）' : '📡 音声配信 OFF';
+    b.classList.toggle('on', on);
+    const vis = state.room && state.room.visibility;
+    $('#stream-state').textContent = on
+      ? `👂 ${state.listeners || 0}人が受信中${state.streamErr ? ' · ⚠ 送信が不安定' : ''}${vis === 'private' ? ' · ⚠ 非公開のため誰も聴けません' : ''}`
+      : '';
   }
 
   function myLang() { return $('#my-lang').value || 'ja'; }
@@ -545,9 +670,19 @@
     $('#btn-onair').onclick = () => run(async () => {
       const r = await Gas.call('setOnAir', { roomId: state.room.roomId, onAir: !state.room.onAir });
       state.room.onAir = r.onAir; renderRoomHeader();
-      if (r.onAir && state.room.visibility === 'private') toast('ON AIR中ですが「非公開」のため、まだ誰にも見えません。👥 公開設定で限定公開にしてください');
+      if (!r.onAir) stopStream();
+      if (r.onAir && $('#stream-auto').checked) {
+        try { await startStream(); } catch (e) { toast('音声配信を開始できません：' + e.message, 'err'); }
+      } else if (r.onAir && state.room.visibility === 'private') toast('ON AIR中ですが「非公開」のため、まだ誰にも見えません。👥 公開設定で公開範囲を変えてください');
       else toast(r.onAir ? 'ON AIRを開始しました' : 'ON AIRを終了しました', 'ok');
     });
+    $('#btn-stream').onclick = () => {
+      if (Streamer.active) { stopStream(); toast('音声配信を止めました（ON AIRは続いています）'); return; }
+      run(startStream, '音声配信を準備中…');
+    };
+    $('#stream-auto').onchange = e => Settings.save({ streamAuto: e.target.checked });
+    $('#btn-listen').onclick = () => state.listening ? stopListening() : startListening();
+    $('#listen-vol').oninput = e => { if (state.sp) state.sp.setVolume(Number(e.target.value) / 100); };
 
     // 録音アーカイブ
     $('#btn-record').onclick = async () => {
@@ -675,10 +810,10 @@
     loadMembers();
   }
   function renderVis() {
-    const on = state.room.visibility === 'limited';
-    $('#btn-vis-toggle').setAttribute('aria-pressed', on);
-    $('#vis-text').textContent = on ? '限定公開' : '非公開';
-    renderRoomHeader();
+    const v = state.room.visibility || 'private';
+    $$('input[name=vis]').forEach(i => i.checked = i.value === v);
+    $('#vis-text').textContent = VIS_LABEL[v] || VIS_LABEL.private;
+    renderRoomHeader(); updateStreamUi();
   }
   async function loadMembers() {
     try { const r = await Gas.call('listMembers', { roomId: state.room.roomId }); renderMembers(r.members); }
@@ -705,14 +840,16 @@
     });
   }
   function bindManage() {
-    $('#btn-vis-toggle').onclick = async () => {
-      const next = state.room.visibility === 'limited' ? 'private' : 'limited';
+    $$('input[name=vis]').forEach(i => i.onchange = async () => {
+      const next = i.value;
+      if (next === 'public' && !confirm('🌐 一般公開にしますか？\n\nリンクを知っている人なら、ログインなしで番組の音声と字幕を聴けるようになります。\n（話せるのは主催者と許可メンバーだけです）\n\n個人情報や、配信してよいか分からない曲は流さないでください。')) { renderVis(); return; }
       try {
         const r = await Gas.call('setVisibility', { roomId: state.room.roomId, visibility: next });
+        if (r.visibility !== next) throw new Error('サーバーが古いため一般公開にできません。GASのCode.gsを更新して再デプロイしてください');
         state.room.visibility = r.visibility; renderVis();
-        toast(r.visibility === 'limited' ? '限定公開にしました（許可メンバーだけが見られます）' : '非公開にしました（自分だけ）', 'ok');
-      } catch (e) { handleErr(e); }
-    };
+        toast({ private: '非公開にしました（自分だけ）', limited: '限定公開にしました（許可メンバーだけが視聴・参加できます）', public: '一般公開にしました。📤 共有 から聴くためのリンクを送れます' }[r.visibility], 'ok');
+      } catch (e) { renderVis(); handleErr(e); }
+    });
     const search = async () => {
       const q = $('#member-q').value.trim();
       if (q.length < 2) return toast('2文字以上で検索してください');
@@ -751,17 +888,23 @@
   /* =========================================================
    * 共有（LINE / Web Share / コピー）
    * ========================================================= */
+  function baseUrl() { return (C.PUBLIC_URL || (location.origin + location.pathname)).replace(/index\.html$/, ''); }
   function roomUrl() {
-    const base = (C.PUBLIC_URL || (location.origin + location.pathname)).replace(/index\.html$/, '');
-    return base + '?room=' + encodeURIComponent(state.room.roomId);
+    // 一般公開はログイン不要の「聴く」ページ、それ以外はログインして開く番組ページ
+    const key = state.room.visibility === 'public' ? 'listen' : 'room';
+    return baseUrl() + '?' + key + '=' + encodeURIComponent(state.room.roomId);
   }
   function openShare() {
     const r = state.room;
     const url = roomUrl();
-    $('#share-text').value = `📻「${r.title}」を配信中です！\n世界の人との会話を、翻訳字幕つきで聞けます。\n▼視聴はこちら（ログインが必要です）\n${url}`;
-    $('#share-warn').textContent = r.visibility === 'limited'
-      ? '✅ 限定公開中：許可メンバーに追加された人だけが開けます。'
-      : '⚠ 現在「非公開」です。送った相手が見られるよう、👥 公開設定で「限定公開」にしてメンバーを追加してください。';
+    $('#share-text').value = r.visibility === 'public'
+      ? `📻「${r.title}」を配信中です！\n世界の人との会話を、翻訳字幕つきのラジオで聴けます。\n▼ログインなしで聴けます（開いて「🎧 ラジオを聴く」を押すだけ）\n${url}`
+      : `📻「${r.title}」を配信中です！\n世界の人との会話を、翻訳字幕つきで聞けます。\n▼視聴はこちら（ログインが必要です）\n${url}`;
+    $('#share-warn').textContent = r.visibility === 'public'
+      ? '🌐 一般公開中：リンクを知っている人ならだれでも、ログインなしで聴けます。'
+      : r.visibility === 'limited'
+        ? '✅ 限定公開中：許可メンバーに追加された人だけが開けます。たくさんの人に聴いてほしいときは 👥 公開設定で「一般公開」にしてください。'
+        : '⚠ 現在「非公開」です。送った相手が見られるよう、👥 公開設定で「限定公開」か「一般公開」にしてください。';
     updateLineLink();
     $('#share-native').hidden = !navigator.share;
     openDlg('#dlg-share');
@@ -811,6 +954,100 @@
         run(async () => { await Gas.call('deleteArchive', { archiveId: b.dataset.del }); openArchives(); });
       });
     } catch (e) { box.innerHTML = ''; handleErr(e); }
+  }
+
+  /* =========================================================
+   * 一般公開の番組を聴く（?listen=番組ID・ログイン不要）
+   * ========================================================= */
+  const pub = { roomId: '', room: null, lines: [], seen: new Set(), since: 0, after: -1, epoch: '', sp: null, timer: 0, busy: false, last: null };
+
+  async function enterPublicListen(roomId) {
+    pub.roomId = roomId;
+    showView('listen');
+    $('#pl-join').href = baseUrl();
+    try {
+      const r = await Gas.call('publicRoom', { roomId });
+      pub.room = r.room;
+    } catch (e) {
+      $('#pl-title').textContent = 'この番組は聴けません';
+      $('#pl-desc').textContent = e.message;
+      $('#pl-btn').disabled = true;
+      return;
+    }
+    const room = pub.room;
+    document.title = room.title + ' - ' + C.APP_NAME;
+    $('#pl-title').textContent = room.title;
+    $('#pl-desc').textContent = room.description || '';
+    const langs = [...new Set(room.langs.concat([Settings.get().myLang || 'ja']))].filter(l => C.LANGS[l]);
+    const sel = $('#pl-lang');
+    sel.innerHTML = langs.map(l => `<option value="${l}">${esc(C.LANGS[l])}</option>`).join('');
+    sel.value = langs.includes(Settings.get().myLang) ? Settings.get().myLang : langs[0];
+    sel.onchange = () => { Settings.save({ myLang: sel.value }); renderPubLines(); };
+    $('#pl-btn').onclick = () => pub.sp ? stopPub() : startPub();
+    $('#pl-vol').oninput = e => { if (pub.sp) pub.sp.setVolume(Number(e.target.value) / 100); };
+    if (room.country) window.Background.show([room.country]);
+    pub.since = Date.now() - 3 * 60 * 60 * 1000;
+    await pubPoll();
+    pub.timer = setInterval(() => { if (!document.hidden || pub.sp) pubPoll(); }, C.POLL_MS);
+  }
+  async function startPub() {
+    try {
+      pub.sp = new StreamPlayer();
+      pub.sp.setVolume(Number($('#pl-vol').value) / 100);
+      await pub.sp.start();
+    } catch (e) { pub.sp = null; return toast('音声を再生できません：' + e.message, 'err'); }
+    pub.after = -1; pub.epoch = '';
+    renderPubState(); pubPoll();
+  }
+  function stopPub() { if (pub.sp) pub.sp.stop(); pub.sp = null; renderPubState(); }
+  async function pubPoll() {
+    if (pub.busy) return;
+    pub.busy = true;
+    try {
+      const r = await Gas.call('listen', { roomId: pub.roomId, since: pub.since, after: pub.after, epoch: pub.epoch, wantAudio: !!pub.sp, clientId: pub.sp ? CLIENT_ID : '' });
+      pub.last = r;
+      (r.lines || []).forEach(l => {
+        pub.since = Math.max(pub.since, l.createdAt);
+        if (pub.seen.has(l.lineId)) return;
+        pub.seen.add(l.lineId); pub.lines.push(l);
+      });
+      if (pub.lines.length > 300) pub.lines = pub.lines.slice(-300);
+      if ((r.lines || []).length) renderPubLines();
+      if (pub.sp) {
+        if (r.epoch && r.epoch !== pub.epoch) { pub.epoch = r.epoch; pub.after = -1; }
+        (r.segments || []).sort((a, b) => a.seq - b.seq).forEach(seg => { if (seg.seq > pub.after) { pub.after = seg.seq; pub.sp.push(seg); } });
+      }
+      renderPubState();
+    } catch (e) {
+      $('#pl-state').textContent = '⚠ ' + e.message;
+      if (/一般公開されていません|見つかりません/.test(e.message)) { clearInterval(pub.timer); stopPub(); $('#pl-btn').disabled = true; }
+    } finally { pub.busy = false; }
+  }
+  function renderPubState() {
+    const r = pub.last || {};
+    $('#pl-onair').hidden = !r.onAir;
+    const n = $('#pl-listeners');
+    n.hidden = typeof r.listeners !== 'number';
+    if (!n.hidden) n.textContent = `👂 ${r.listeners}人`;
+    const b = $('#pl-btn');
+    b.textContent = pub.sp ? '⏹ 聴くのをやめる' : '🎧 ラジオを聴く';
+    b.classList.toggle('on', !!pub.sp);
+    $('#pl-state').textContent = pub.sp ? listenText(r, pub.sp)
+      : (r.onAir ? '● ON AIR中：「🎧 ラジオを聴く」を押すと音声が流れます' : '💤 いまは放送していません。押しておくとON AIRで自動的に流れます');
+  }
+  function renderPubLines() {
+    const lang = $('#pl-lang').value;
+    const box = $('#pl-subs');
+    if (!pub.lines.length) { box.innerHTML = '<div class="empty">字幕はここに表示されます。</div>'; return; }
+    box.innerHTML = pub.lines.slice(-150).map(l => {
+      const music = musicMeta(l);
+      const t = music ? l.srcText : ((l.translations && l.translations[lang]) || l.srcText);
+      const time = new Date(l.createdAt).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
+      const who = music ? '📻 ' + esc((window.Minna && window.Minna.name) || 'みんなのラジオ局') : l.kind === 'narration' ? '🎤 ナレーション' : l.kind === 'ai' ? '🤖 AI' : esc(l.nickname);
+      const cls = music ? 'music' : (l.kind || 'speech');
+      return `<div class="sub ${cls}"><div class="who">${flag(l.country)} ${who} · ${time}</div><div class="tr">${esc(t)}</div>${!music && t !== l.srcText ? `<div class="src">${esc(C.LANGS[l.srcLang] || l.srcLang)}：${esc(l.srcText)}</div>` : ''}</div>`;
+    }).join('');
+    box.scrollTop = box.scrollHeight;
   }
 
   /* =========================================================

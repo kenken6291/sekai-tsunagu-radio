@@ -1,7 +1,10 @@
 /**
  * せかいつなぐラジオ - バックエンド (Google Apps Script)
- * v1.1.0
+ * v1.2.0
  *   v1.1.0 字幕の種類に「music」（みんなのラジオ局の曲のお知らせ）を追加
+ *   v1.2.0 音声配信（多くの人が同時に聴ける）：主催者の音声を数秒ごとの区切りで CacheService に置き、
+ *          リスナーは listen で字幕と音声をまとめて受け取る（スプレッドシート・Drive を毎回読まないので軽い）
+ *          公開範囲に「一般公開（public）」を追加：リンクを知っている人はログインなしで聴ける（発言は主催者・許可メンバーのみ）
  *
  * 初回セットアップ：
  *   1. スプレッドシートを新規作成 → 拡張機能 → Apps Script でこのファイルを貼り付け
@@ -15,7 +18,7 @@
  *   ※ コードを変更したら「デプロイを管理 → 編集 → バージョン：新バージョン」で再デプロイが必要
  */
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 const APP_NAME = 'せかいつなぐラジオ';
 const SESSION_TTL_SEC = 6 * 60 * 60;      // 6時間
 const MAX_FAIL = 5;                        // ログイン失敗でロック
@@ -25,6 +28,12 @@ const MAX_UPLOAD_BYTES = 45 * 1024 * 1024; // アーカイブ1件の上限目安
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com';
 const GEMINI_RATE_PER_10MIN = 300;         // 1会員あたり10分間のGemini呼び出し上限（キーの使いすぎ防止）
 const GEMINI_RETRY_STATUS = [401, 403, 429, 500, 502, 503, 504];
+const STREAM_TTL_SEC = 180;                // 音声の区切りをキャッシュに置いておく秒数
+const STREAM_PART_CHARS = 90000;           // キャッシュ1件あたりの文字数（上限100KB未満）
+const STREAM_MAX_CHARS = 600000;           // 1区切りの上限（base64）
+const STREAM_LIVE_MS = 25000;              // この時間内に区切りが届いていれば「配信中」
+const LINES_CACHE_N = 40;                  // 字幕の早見キャッシュ件数
+const VISIBILITIES = ['private', 'limited', 'public'];
 
 const SH = {
   USERS: 'Users',
@@ -110,7 +119,9 @@ function doPost(e) {
       ping: () => ({ version: APP_VERSION, geminiKeys: geminiKeys_().length }),
       register: register_,
       login: login_,
-      forgotPassword: forgotPassword_
+      forgotPassword: forgotPassword_,
+      publicRoom: publicRoom_,     // 一般公開の番組情報（ログイン不要）
+      listen: listen_              // 字幕＋音声の受信（一般公開はログイン不要／それ以外はログイン必須）
     };
     if (open[action]) return json_(Object.assign({ ok: true }, open[action](req)));
 
@@ -138,6 +149,7 @@ function doPost(e) {
       removeMember: removeMember_,
       toggleMember: toggleMember_,
       postLine: postLine_,
+      streamPush: streamPush_,
       getLines: getLines_,
       uploadArchive: uploadArchive_,
       listArchives: listArchives_,
@@ -334,7 +346,7 @@ function listRooms_(req, sess) {
   const memIds = {};
   mem.forEach(m => memIds[m.roomId] = true);
   const owned = rooms.filter(r => r.ownerId === sess.userId);
-  const shared = rooms.filter(r => r.ownerId !== sess.userId && r.visibility === 'limited' && memIds[r.roomId]);
+  const shared = rooms.filter(r => r.ownerId !== sess.userId && (r.visibility === 'limited' || r.visibility === 'public') && memIds[r.roomId]);
   const nick = nickMap_();
   return {
     owned: owned.map(r => roomOut_(r, sess.userId, nick)),
@@ -357,6 +369,7 @@ function updateRoom_(req, sess) {
     if (req.langs != null) patch.langs = cleanLangs_(req.langs);
     if (req.country != null) patch.country = clean_(req.country, 8);
     updateRow_(sheet_(SH.ROOMS), f.row, patch);
+    roomCacheClear_(req.roomId);
     return { room: roomOut_(Object.assign({}, f.obj, patch), sess.userId) };
   });
 }
@@ -365,16 +378,18 @@ function deleteRoom_(req, sess) {
   return withLock_(() => {
     const f = ownedRoomRow_(req.roomId, sess.userId);
     updateRow_(sheet_(SH.ROOMS), f.row, { status: 'deleted', visibility: 'private', onAir: false, updatedAt: new Date().toISOString() });
+    roomCacheClear_(req.roomId);
     return { message: '削除しました' };
   });
 }
 
 function setVisibility_(req, sess) {
-  const v = req.visibility === 'limited' ? 'limited' : 'private';
+  const v = VISIBILITIES.indexOf(req.visibility) >= 0 ? req.visibility : 'private';
   return withLock_(() => {
     const f = ownedRoomRow_(req.roomId, sess.userId);
     updateRow_(sheet_(SH.ROOMS), f.row, { visibility: v, updatedAt: new Date().toISOString() });
     log_('visibility', sess.userId, req.roomId + ':' + v);
+    roomCacheClear_(req.roomId);
     return { visibility: v };
   });
 }
@@ -383,6 +398,8 @@ function setOnAir_(req, sess) {
   return withLock_(() => {
     const f = ownedRoomRow_(req.roomId, sess.userId);
     updateRow_(sheet_(SH.ROOMS), f.row, { onAir: !!req.onAir, updatedAt: new Date().toISOString() });
+    roomCacheClear_(f.obj.roomId);
+    if (!req.onAir) CacheService.getScriptCache().remove('sh_' + f.obj.roomId);  // 配信を止める
     return { onAir: !!req.onAir };
   });
 }
@@ -446,7 +463,7 @@ function toggleMember_(req, sess) {
 /* ---------- 字幕（翻訳ライン）配信 ---------- */
 function postLine_(req, sess) {
   const r = mustRoom_(req.roomId);
-  if (!canView_(r, sess.userId)) throw new Error('この番組に発言する権限がありません');
+  if (!canPost_(r, sess.userId)) throw new Error('この番組に発言する権限がありません（主催者と許可メンバーだけが発言できます）');
   const text = clean_(req.srcText, 2000);
   if (!text) throw new Error('本文が空です');
   const u = findRow_(sheet_(SH.USERS), 'userId', sess.userId).obj;
@@ -462,28 +479,165 @@ function postLine_(req, sess) {
     kind: ['speech', 'narration', 'ai', 'system', 'music'].indexOf(req.kind) >= 0 ? req.kind : 'speech',
     createdAt: Date.now()
   };
-  withLock_(() => appendObj_(sheet_(SH.LINES), line));
+  withLock_(() => {
+    appendObj_(sheet_(SH.LINES), line);
+    // 字幕の早見キャッシュにも追加（リスナーが多くてもシートを毎回読まない）
+    const c = CacheService.getScriptCache(), key = 'ln_' + r.roomId, raw = c.get(key);
+    if (raw) {
+      try {
+        const arr = JSON.parse(raw); arr.push(lineOut_(line));
+        putLinesCache_(key, arr.slice(-LINES_CACHE_N));
+      } catch (e) { c.remove(key); }
+    }
+  });
   return { line: lineOut_(line) };
 }
 
 function getLines_(req, sess) {
   const r = mustRoom_(req.roomId);
   if (!canView_(r, sess.userId)) throw new Error('この番組を見る権限がありません');
-  const since = Number(req.since || 0);
+  return { lines: recentLines_(r.roomId, Number(req.since || 0)), onAir: isTrue_(r.onAir), now: Date.now() };
+}
+
+/** 字幕：キャッシュで足りればキャッシュから、足りなければシートの末尾から */
+function recentLines_(roomId, since) {
+  const c = CacheService.getScriptCache(), key = 'ln_' + roomId;
+  let arr = null;
+  const raw = c.get(key);
+  if (raw) { try { arr = JSON.parse(raw); } catch (e) { arr = null; } }
+  if (arr) {
+    const full = arr.length >= LINES_CACHE_N;
+    if (!full || !arr.length || since >= Number(arr[0].createdAt)) return arr.filter(l => Number(l.createdAt) > since);
+  }
   const sh = sheet_(SH.LINES);
   const last = sh.getLastRow();
-  if (last < 2) return { lines: [], onAir: isTrue_(r.onAir), now: Date.now() };
+  if (last < 2) { putLinesCache_(key, []); return []; }
   const start = Math.max(2, last - LINES_SCAN_ROWS + 1);
   const h = HEADERS.Lines;
   const data = sh.getRange(start, 1, last - start + 1, h.length).getValues();
-  const out = [];
+  const all = [];
   data.forEach(row => {
     const o = {};
     h.forEach((k, i) => o[k] = row[i]);
-    if (o.roomId === r.roomId && Number(o.createdAt) > since) out.push(lineOut_(o));
+    if (o.roomId === roomId) all.push(lineOut_(o));
   });
-  return { lines: out.slice(-150), onAir: isTrue_(r.onAir), now: Date.now() };
+  putLinesCache_(key, all.slice(-LINES_CACHE_N));
+  return all.filter(l => l.createdAt > since).slice(-150);
 }
+function putLinesCache_(key, arr) {
+  let a = arr;
+  let str = JSON.stringify(a);
+  while (str.length > 95000 && a.length > 1) { a = a.slice(Math.ceil(a.length / 4)); str = JSON.stringify(a); }
+  try { CacheService.getScriptCache().put(key, str, 600); } catch (e) {}
+}
+
+/* ============================================================
+ * 音声配信（v1.2.0）
+ *  主催者のブラウザが数秒ごとに録音した区切り（webm/opus など）を streamPush で送る
+ *    → CacheService に「sg_番組_連番」（パーツ分割）と「sh_番組」（最新の連番）で保存（3分で自動消去）
+ *  リスナーは listen で「前回の続きの区切り」と「新しい字幕」をまとめて受け取り、順番に再生する
+ * ============================================================ */
+function streamPush_(req, sess) {
+  const room = roomCached_(req.roomId);
+  if (room.ownerId !== sess.userId) throw new Error('音声配信は番組の作成者だけができます');
+  if (!isTrue_(room.onAir)) throw new Error('ON AIR中だけ音声を配信できます');
+  const data = String(req.data || '');
+  if (!data) throw new Error('音声データがありません');
+  if (data.length > STREAM_MAX_CHARS) throw new Error('音声の区切りが大きすぎます');
+  const seq = Math.floor(Number(req.seq));
+  const epoch = clean_(req.epoch, 20);
+  if (!(seq >= 0) || !epoch) throw new Error('配信データの形式が正しくありません');
+  const mime = clean_(req.mime, 60) || 'audio/webm';
+  const c = CacheService.getScriptCache();
+  const id = req.roomId + '_' + epoch + '_' + seq;
+  const parts = {};
+  let n = 0;
+  for (let i = 0; i < data.length; i += STREAM_PART_CHARS) parts['sp_' + id + '_' + (n++)] = data.slice(i, i + STREAM_PART_CHARS);
+  parts['sg_' + id] = JSON.stringify({ n: n, mime: mime, dur: Number(req.durMs || 0) });
+  c.putAll(parts, STREAM_TTL_SEC);
+  const head = { epoch: epoch, seq: seq, mime: mime, ts: Date.now() };
+  const prev = parseJson_(c.get('sh_' + req.roomId));
+  if (!prev || prev.epoch !== epoch || prev.seq < seq) c.put('sh_' + req.roomId, JSON.stringify(head), STREAM_TTL_SEC);
+  return { seq: seq, listeners: listenerCount_(req.roomId, null) };
+}
+
+function publicRoom_(req) {
+  const r = roomCached_(req.roomId);
+  if (r.visibility !== 'public') throw new Error('この番組は一般公開されていません（主催者に確認してください）');
+  return { room: roomOut_(r, '', nickMap_()) };
+}
+
+/** 字幕＋音声の受信。一般公開の番組はログイン不要 */
+function listen_(req) {
+  const r = roomCached_(req.roomId);
+  if (r.visibility !== 'public') {
+    let sess = null;
+    try { sess = requireSession_(req.token); } catch (e) { throw new Error('SESSION'); }
+    if (!canView_(r, sess.userId)) throw new Error('この番組を見る権限がありません');
+  }
+  const c = CacheService.getScriptCache();
+  const head = parseJson_(c.get('sh_' + r.roomId));
+  const now = Date.now();
+  const live = !!(head && isTrue_(r.onAir) && now - head.ts < STREAM_LIVE_MS);
+  const out = { onAir: isTrue_(r.onAir), live: live, now: now, segments: [], epoch: head ? head.epoch : '' };
+  out.lines = req.noLines ? [] : recentLines_(r.roomId, Number(req.since || 0));
+  if (req.clientId) out.listeners = listenerCount_(r.roomId, clean_(req.clientId, 40));
+  if (!live || !req.wantAudio) return out;
+
+  let after = Number(req.after);
+  if (req.epoch !== head.epoch || !(after >= -1)) after = head.seq - 2;      // 初回・配信のやり直し：最新の2つから
+  if (after < head.seq - 6) after = head.seq - 3;                            // 遅れすぎたら追いつく
+  const seqs = [];
+  for (let q = Math.max(0, after + 1); q <= head.seq && seqs.length < 6; q++) seqs.push(q);
+  if (!seqs.length) return out;
+  const metaKeys = seqs.map(q => 'sg_' + r.roomId + '_' + head.epoch + '_' + q);
+  const metas = c.getAll(metaKeys);
+  const partKeys = [];
+  seqs.forEach((q, i) => {
+    const m = parseJson_(metas[metaKeys[i]]);
+    if (m) for (let k = 0; k < m.n; k++) partKeys.push('sp_' + r.roomId + '_' + head.epoch + '_' + q + '_' + k);
+  });
+  const parts = partKeys.length ? c.getAll(partKeys) : {};
+  seqs.forEach((q, i) => {
+    const m = parseJson_(metas[metaKeys[i]]);
+    if (!m) return;
+    let data = '';
+    for (let k = 0; k < m.n; k++) {
+      const p = parts['sp_' + r.roomId + '_' + head.epoch + '_' + q + '_' + k];
+      if (p == null) { data = ''; break; }
+      data += p;
+    }
+    if (data) out.segments.push({ seq: q, mime: m.mime, dur: m.dur, data: data });
+  });
+  out.head = head.seq;
+  return out;
+}
+
+/** 聴いている人数（おおよそ）。20秒以内に受信した端末を数える */
+function listenerCount_(roomId, clientId) {
+  const c = CacheService.getScriptCache(), key = 'lc_' + roomId;
+  const now = Date.now();
+  const map = parseJson_(c.get(key)) || {};
+  if (clientId) map[clientId] = now;
+  let n = 0;
+  const keep = {};
+  Object.keys(map).forEach(k => { if (now - map[k] < 20000) { keep[k] = map[k]; n++; } });
+  if (clientId) { try { c.put(key, JSON.stringify(keep), 120); } catch (e) {} }
+  return n;
+}
+
+/** 番組情報を10秒だけキャッシュ（リスナーが多い時にシートを毎回読まない） */
+function roomCached_(roomId) {
+  const id = String(roomId || '');
+  const c = CacheService.getScriptCache(), key = 'rm_' + id;
+  const hit = parseJson_(c.get(key));
+  if (hit) return hit;
+  const r = mustRoom_(id);
+  try { c.put(key, JSON.stringify(r), 10); } catch (e) {}
+  return r;
+}
+function roomCacheClear_(roomId) { CacheService.getScriptCache().remove('rm_' + roomId); }
+function parseJson_(s) { if (!s) return null; try { return JSON.parse(s); } catch (e) { return null; } }
 
 /* ---------- アーカイブ（Google Drive） ---------- */
 function uploadArchive_(req, sess) {
@@ -672,8 +826,19 @@ function setGeminiKeys() {
 function canView_(room, userId) {
   if (!room || room.status !== 'active') return false;
   if (room.ownerId === userId) return true;
-  if (room.visibility !== 'limited') return false; // 非公開は本人のみ
-  return values_(sheet_(SH.MEMBERS)).some(m => m.roomId === room.roomId && m.userId === userId && isTrue_(m.enabled));
+  if (room.visibility === 'public') return true;    // 一般公開：だれでも視聴できる
+  if (room.visibility !== 'limited') return false;  // 非公開は本人のみ
+  return isMember_(room.roomId, userId);
+}
+/** 発言できるのは主催者と許可メンバーだけ（一般公開でも同じ） */
+function canPost_(room, userId) {
+  if (!room || room.status !== 'active') return false;
+  if (room.ownerId === userId) return true;
+  if (room.visibility === 'private') return false;
+  return isMember_(room.roomId, userId);
+}
+function isMember_(roomId, userId) {
+  return values_(sheet_(SH.MEMBERS)).some(m => m.roomId === roomId && m.userId === userId && isTrue_(m.enabled));
 }
 
 function mustRoom_(roomId) {
@@ -696,6 +861,7 @@ function roomOut_(r, userId, nick) {
     langs: String(r.langs || 'ja,en').split(',').filter(Boolean),
     country: r.country, onAir: isTrue_(r.onAir),
     isOwner: r.ownerId === userId,
+    canPost: userId ? canPost_(r, userId) : false,
     ownerNickname: nick ? (nick[r.ownerId] || '') : '',
     createdAt: r.createdAt, updatedAt: r.updatedAt
   };

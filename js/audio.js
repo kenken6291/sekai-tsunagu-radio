@@ -1,6 +1,7 @@
 /**
  * audio.js — マイク入力（途切れに強いVAD）/ WAV化 / TTS再生キュー / アーカイブ録音 / Gemini Live セッション
  * v1.2.0 みんなのラジオ局の曲を流している間のマイク抑止（musicHold）・TTS再生イベント（BGMの音量を下げる用）
+ * v1.3.0 音声配信：Streamer（主催者：数秒ごとの区切りを作る）/ StreamPlayer（リスナー：区切りを途切れなくつないで再生）
  */
 (function () {
   const TARGET_RATE = 16000;
@@ -395,10 +396,139 @@
     close() { clearTimeout(this.flushTimer); this._flush(); try { this.ws && this.ws.close(); } catch (e) {} this.ready = false; }
   }
 
+  /* =========================================================
+   * 音声配信（主催者側）
+   *  録音アーカイブと同じミックス（マイク＋読み上げ＋みんなのラジオ局の曲）を、
+   *  segMs ごとに独立した音声ファイル（webm/opus 等）に区切って onSegment へ渡す。
+   *  区切りの境目で音が欠けないよう、新しい録音を始めてから前の録音を止める。
+   * ========================================================= */
+  const Streamer = {
+    active: false, seq: 0, epoch: '', segMs: 6000, mime: '', cur: null, timer: 0, onSegment: null,
+    async start(onSegment, segMs) {
+      if (this.active) return;
+      await Audio.ensureCtx();
+      const types = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/webm', 'audio/mp4'];
+      this.mime = types.find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || '';
+      if (!window.MediaRecorder) throw new Error('このブラウザは音声配信に対応していません');
+      this.onSegment = onSegment;
+      this.segMs = segMs || 6000;
+      this.seq = 0;
+      this.epoch = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      this.active = true;
+      this._rotate();
+      this.timer = setInterval(() => this._rotate(), this.segMs);
+    },
+    _newRec() {
+      const opt = this.mime ? { mimeType: this.mime, audioBitsPerSecond: 32000 } : { audioBitsPerSecond: 32000 };
+      const r = new MediaRecorder(Audio.recDest.stream, opt);
+      const chunks = [], seq = this.seq++, t0 = performance.now(), epoch = this.epoch;
+      r.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+      r.onstop = () => {
+        const type = (r.mimeType || this.mime || 'audio/webm');
+        const blob = new Blob(chunks, { type });
+        if (blob.size && this.onSegment) this.onSegment({ blob, seq, epoch, mime: type.split(';')[0], durMs: Math.round(performance.now() - t0) });
+      };
+      r.start();
+      return r;
+    },
+    _rotate() {
+      if (!this.active) return;
+      const old = this.cur;
+      this.cur = this._newRec();
+      if (old && old.state !== 'inactive') old.stop();
+    },
+    stop() {
+      clearInterval(this.timer); this.timer = 0;
+      this.active = false;
+      if (this.cur && this.cur.state !== 'inactive') this.cur.stop();
+      this.cur = null;
+    }
+  };
+
+  /* =========================================================
+   * 音声配信（リスナー側）
+   *  届いた区切りを順番にデコードし、すき間なく予約再生する（境目は数msのクロスフェード）
+   *  デコードできない形式（一部のiPhoneでwebmなど）は <audio> で順番に再生する
+   * ========================================================= */
+  class StreamPlayer {
+    constructor() { this.ctx = null; this.out = null; this.next = 0; this.chain = Promise.resolve(); this.volume = 1; this.fallbackQ = []; this.el = null; this.onState = null; this.decodeFailed = false; }
+    async start() {
+      this.ctx = await Audio.ensureCtx();
+      this.out = this.ctx.createGain();
+      this.out.gain.value = this.volume;
+      this.out.connect(this.ctx.destination);
+      this.next = 0; this.running = true;
+    }
+    setVolume(v) { this.volume = v; if (this.out) this.out.gain.value = v; if (this.el) this.el.volume = Math.min(1, v); }
+    /** 予約済みで、まだ鳴っていない秒数 */
+    get buffered() { return this.ctx ? Math.max(0, this.next - this.ctx.currentTime) : 0; }
+    push(seg) {
+      this.chain = this.chain.then(() => this._push(seg)).catch(e => console.warn('[stream]', e));
+      return this.chain;
+    }
+    async _push(seg) {
+      if (!this.running) return;
+      const u8 = b64ToBytes(seg.data);
+      if (!this.decodeFailed) {
+        try {
+          const buf = await this.ctx.decodeAudioData(u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength));
+          return this._schedule(buf);
+        } catch (e) {
+          console.warn('[stream] デコード不可 → <audio>で再生', e);
+          this.decodeFailed = true;
+        }
+      }
+      this._fallback(new Blob([u8], { type: seg.mime || 'audio/webm' }));
+    }
+    _schedule(buf) {
+      const ctx = this.ctx, now = ctx.currentTime;
+      if (this.next - now > 20) return;               // 20秒以上たまったら捨てて追いつく
+      if (this.next < now + 0.05) {                    // 途切れた（初回・電波が悪い）→ 3.5秒ためてから再開（途切れにくくする）
+        this.next = now + 3.5;
+        this.onState && this.onState('buffering');
+      }
+      const src = ctx.createBufferSource(); src.buffer = buf;
+      const g = ctx.createGain(); const f = 0.008, t = this.next, d = buf.duration;
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(1, t + f);
+      g.gain.setValueAtTime(1, Math.max(t + f, t + d - f)); g.gain.linearRampToValueAtTime(0, t + d);
+      src.connect(g); g.connect(this.out);
+      src.start(t);
+      this.next = t + d;
+      this.onState && this.onState('playing');
+    }
+    _fallback(blob) {
+      this.fallbackQ.push(URL.createObjectURL(blob));
+      if (this.fallbackQ.length > 6) URL.revokeObjectURL(this.fallbackQ.shift());
+      if (!this.el) {
+        this.el = new window.Audio();
+        this.el.volume = Math.min(1, this.volume);
+        this.el.onended = () => this._playNextEl();
+        this.el.onerror = () => this._playNextEl();
+      }
+      if (this.el.paused || this.el.ended || !this.el.src) this._playNextEl();
+    }
+    _playNextEl() {
+      if (!this.running || !this.el) return;
+      if (this.el.src) URL.revokeObjectURL(this.el.src);
+      const u = this.fallbackQ.shift();
+      if (!u) { this.el.removeAttribute('src'); return; }
+      this.el.src = u;
+      this.el.play().then(() => this.onState && this.onState('playing')).catch(() => {});
+    }
+    stop() {
+      this.running = false;
+      try { this.out && this.out.disconnect(); } catch (e) {}
+      this.out = null; this.next = 0; this.chain = Promise.resolve();
+      if (this.el) { try { this.el.pause(); } catch (e) {} this.el = null; }
+      this.fallbackQ.forEach(u => URL.revokeObjectURL(u)); this.fallbackQ = [];
+      this.decodeFailed = false;
+    }
+  }
+
   async function blobToB64(blob) {
     const buf = new Uint8Array(await blob.arrayBuffer());
     return bytesToB64(buf);
   }
 
-  window.AudioKit = { Audio, Mic, Player, Recorder, LiveSession, blobToB64, b64ToBytes };
+  window.AudioKit = { Audio, Mic, Player, Recorder, LiveSession, Streamer, StreamPlayer, blobToB64, b64ToBytes };
 })();
