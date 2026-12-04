@@ -5,6 +5,7 @@
  * v1.5.0 SNS共有（Facebook / X / Threads / Instagram / Bluesky / LinkedIn / メール / SMS）・聴く画面からもシェア
  * v1.4.0 YouTube Live 併用（番組にライブURLを登録→聴く画面に埋め込み）・OBS用画面（?listen=番組ID&obs=1）
  * v1.7.0 みんなのラジオ局の番組表（曲・ポッドキャスト・掛け合い）の順番で流す（js/minna.js）
+ * v1.8.0 背景映像（bgv.html v1.1.0）に実写風の動画シーン6つを追加（Gemini/Veo の mp4 を assets/bgv/ に置く）
  */
 (function () {
   const C = window.APP_CONFIG;
