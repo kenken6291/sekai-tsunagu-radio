@@ -589,28 +589,87 @@
         </ol>
       </div>
       <div class="guide-pane" id="g6" hidden>
-        <p class="hint">せかいつなぐラジオの音声と字幕を YouTube Live に流すと、何百人でも安定して聴いてもらえます（遅れは20〜30秒ほど）。PC と無料ソフト <b>OBS Studio</b> を使う方法がおすすめです。</p>
-        <h3>準備（最初の1回）</h3>
-        <ol class="steps">
-          <li>YouTube Studio で <b>ライブ配信を有効化</b>（申請から最大24時間かかります）。</li>
-          <li>PC に <b>OBS Studio</b>（obsproject.com・無料）をインストール。</li>
-          <li>OBS の「設定 → 配信」でサービス「YouTube」を選び、<b>アカウント接続</b>（またはYouTube Studioの<b>ストリームキー</b>を貼り付け）。</li>
-        </ol>
-        <h3>方法A：スマホで放送 → PCのOBSでYouTubeへ中継（一般公開の番組）</h3>
-        <ol class="steps">
-          <li>番組の 👥 公開設定で <b>🌐 一般公開</b> にし、<b>🖥 OBS用の画面URLをコピー</b> を押して PC に送ります。</li>
-          <li>OBS の「ソース ＋ → <b>ブラウザ</b>」で、URLにそのURLを貼り、幅1280・高さ720、<b>「OBSで音声を制御する」にチェック</b>。地球の背景と大きな字幕が映り、配信の音声が流れます。</li>
-          <li>OBS で <b>配信開始</b> → YouTube Studio で配信中になったら、ライブのURLを「共有 → コピー」。</li>
-          <li>せかいつなぐラジオの 👥 公開設定「YouTube Live のURL」に貼って <b>保存</b>。聴く人の画面に「📺 YouTube Liveでも配信中」が出ます。</li>
-          <li>スマホのスタジオで <b>🔴 ON AIR開始</b>（音声配信も始まる）。いつも通り話せば YouTube にも流れます。</li>
-        </ol>
-        <h3>方法B：PCでそのまま放送 → OBSでYouTubeへ（遅れが少ない・限定公開でも可）</h3>
-        <ol class="steps">
-          <li>PC のブラウザでスタジオを開き、OBS の「ソース ＋ → <b>ウィンドウキャプチャ</b>」でそのブラウザを選びます。</li>
-          <li>音声は OBS の「デスクトップ音声」と「マイク」で入ります（ヘッドホンを使うとハウリングしません）。</li>
-          <li>OBS で配信開始 → ライブのURLを公開設定に貼って保存。</li>
-        </ol>
-        <p class="hint">※ OBS用画面の末尾に <code>&amp;bg=none</code> を付けると背景が透明になり、字幕だけを自分の映像に重ねられます。<br>※ YouTube Live では、配信してよい音源だけを流してください（著作権のある曲は配信が止められることがあります）。</p>
+        <p class="hint">せかいつなぐラジオの音声と字幕を YouTube Live に流すと、何百人でも安定して聴いてもらえます（遅れは20〜30秒ほど）。PC と無料ソフト <b>OBS Studio</b> を使います。</p>
+        <div class="tabs small obs-tabs">
+          <button class="tab active" type="button" data-obs="o1">準備</button>
+          <button class="tab" type="button" data-obs="o2">OBSの画面</button>
+          <button class="tab" type="button" data-obs="o3">方法B（PCで放送）</button>
+          <button class="tab" type="button" data-obs="o4">方法A（スマホで放送）</button>
+          <button class="tab" type="button" data-obs="o5">困ったとき</button>
+        </div>
+
+        <div class="obs-pane" id="o1">
+          <h3>最初に1回だけ</h3>
+          <ol class="steps">
+            <li><b>YouTube のライブ配信を有効化</b>：YouTube Studio（またはスマホの YouTube アプリ）で「ライブ配信を開始」→ 申請。使えるようになるまで最大24時間かかります。</li>
+            <li><b>OBS Studio をインストール</b>：obsproject.com から無料でダウンロード。初回起動の「自動構成ウィザード」は「配信のために最適化」を選ぶか、キャンセルでもOK。</li>
+            <li><b>YouTube とつなぐ</b>：OBS 右下の <b>コントロール → 設定 → 配信</b>。サービス「<b>YouTube - RTMPS</b>」→ <b>アカウント接続（推奨）</b> → YouTube にログイン。<br>（または YouTube Studio の「ストリームキー」をコピーして貼り付け）</li>
+            <li><b>画質の設定</b>：
+              <ul>
+                <li><b>設定 → 映像</b>：基本解像度・出力解像度とも <b>1280x720</b>、FPS <b>30</b></li>
+                <li><b>設定 → 出力</b>：映像ビットレート <b>2500〜4000 Kbps</b>、音声ビットレート <b>128</b></li>
+              </ul>
+              「OK」で保存。</li>
+          </ol>
+        </div>
+
+        <div class="obs-pane" id="o2" hidden>
+          <h3>OBS の画面の見方</h3>
+          <ul class="steps">
+            <li><b>真ん中の黒い画面（プレビュー）</b>：YouTube に流れる映像。ここに映ったものがそのまま配信されます。</li>
+            <li><b>左上「シーン」</b>：画面の組み合わせ。最初の「シーン」1つのままでOK。</li>
+            <li><b>左下「ソース」</b>：映すもの（ウィンドウ・ブラウザ・カメラなど）。下の <b>＋</b> で追加、ゴミ箱で削除、上下の矢印で重なり順を変更。</li>
+            <li><b>下中央「音声ミキサー」</b>：<b>デスクトップ音声</b>＝PCから出る音（翻訳の読み上げ・AIナレーション・曲）、<b>マイク</b>＝自分の声。話すと緑のメーターが動けばOK。青いつまみで音量、🔊 でミュート。</li>
+            <li><b>右下「コントロール」</b>：<b>配信開始</b>（YouTubeへ放送）、<b>録画開始</b>（PCに保存・お試しに便利）、<b>設定</b>。</li>
+            <li><b>一番下のバー</b>：配信時間・CPU・FPS。配信中は左の四角いアイコンが緑なら電波良好です。</li>
+          </ul>
+        </div>
+
+        <div class="obs-pane" id="o3" hidden>
+          <h3>方法B：PC のスタジオ画面をそのまま放送（おすすめ）</h3>
+          <p class="hint">遅れが少なく、限定公開の番組でも使えます。YouTube 登録の曲もそのまま流れます。</p>
+          <ol class="steps">
+            <li>PC の Chrome でせかいつなぐラジオを開き、自分の番組の<b>スタジオ</b>を表示しておきます。</li>
+            <li>OBS の <b>ソース「＋」→ ウィンドウキャプチャ</b> → 名前（例：ラジオ）→ OK。</li>
+            <li>「ウィンドウ」で <b>[chrome.exe]: せかいつなぐラジオ…</b> を選び、「キャプチャ方法」は <b>Windows 10 (1903以降)</b> → OK。</li>
+            <li>プレビューにスタジオが映ります。赤い枠の四隅をドラッグして大きさ調整（ソースを右クリック →「変換 → 画面に合わせる」でぴったり）。</li>
+            <li>音声ミキサーで、<b>マイク</b>（自分の声）と <b>デスクトップ音声</b>（読み上げ・曲）のメーターが動くか確認。<b>必ずヘッドホンかイヤホン</b>を使ってください（スピーカーだと声が二重になります）。</li>
+            <li>本番の前に <b>録画開始</b> で1〜2分試し撮り → 再生して映像と音を確認すると安心です。</li>
+            <li><b>配信開始</b> → タイトル・公開範囲（公開／限定公開）を決めて開始。</li>
+            <li>YouTube でライブのURLを「共有 → コピー」→ せかいつなぐラジオの <b>👥 公開設定 → YouTube Live のURL</b> に貼って <b>保存</b>。</li>
+            <li>スタジオで <b>🔴 ON AIR開始</b>・<b>🎙 マイクON</b> で、いつも通り放送します。</li>
+            <li>終わったら OBS の <b>配信終了</b>、スタジオの <b>ON AIR終了</b>。</li>
+          </ol>
+          <p class="hint">Mac は「ソース ＋ → ウィンドウキャプチャ（macOS 画面キャプチャ）」、音は「アプリケーション音声キャプチャ」で Chrome を選びます。</p>
+        </div>
+
+        <div class="obs-pane" id="o4" hidden>
+          <h3>方法A：スマホで放送 → PC の OBS で YouTube へ中継</h3>
+          <p class="hint">番組が <b>🌐 一般公開</b> のときに使えます。地球の背景＋大きな字幕だけの、見やすい配信画面になります。</p>
+          <ol class="steps">
+            <li>スマホで番組の <b>👥 公開設定</b> →「🌐 一般公開」→ <b>🖥 OBS用の画面URLをコピー</b> → LINE やメールで自分の PC へ送ります。</li>
+            <li>OBS の <b>ソース「＋」→ ブラウザ</b> → 名前（例：字幕）→ OK。</li>
+            <li>「URL」にそのURLを貼り、<b>幅 1280・高さ 720</b>、<b>「OBSで音声を制御する」にチェック</b> → OK。</li>
+            <li>プレビューに地球と字幕が映り、音声ミキサーに「字幕」のメーターが出ます（放送中に動きます）。</li>
+            <li>音声ミキサーの <b>デスクトップ音声</b> と <b>マイク</b> は 🔊 を押してミュート（PCの雑音が入らないように）。</li>
+            <li><b>配信開始</b> → YouTube のライブURLを公開設定に貼って保存。</li>
+            <li>スマホのスタジオで <b>🔴 ON AIR開始</b>（📡 音声配信も始まります）。スマホは画面を消さず、充電しながら。</li>
+          </ol>
+          <p class="hint">URLの最後に <code>&amp;bg=none</code> を付けると背景が透明になり、カメラ映像などの上に字幕だけを重ねられます（字幕のソースを一番上に）。<br>表示が古いときは、ブラウザのソースを選んで「プロパティ → 現在のページのキャッシュを更新」。</p>
+        </div>
+
+        <div class="obs-pane" id="o5" hidden>
+          <h3>困ったとき</h3>
+          <ul class="steps">
+            <li><b>ウィンドウキャプチャが真っ黒</b>：「キャプチャ方法」を切り替える／Chrome の「設定 → システム → グラフィック アクセラレーション」をオフにして Chrome を再起動。</li>
+            <li><b>映らなくなった</b>：Chrome を最小化すると映りません（他のウィンドウの後ろに置くのはOK）。</li>
+            <li><b>声が二重・ハウリング</b>：ヘッドホンを使う。方法Aではデスクトップ音声とマイクをミュート。</li>
+            <li><b>音が小さい・割れる</b>：音声ミキサーの青いつまみで調整（メーターが黄色まで、赤に入らない程度）。</li>
+            <li><b>音が出ない（方法A）</b>：ブラウザのソースの「OBSで音声を制御する」がONか、スマホが ON AIR・📡 音声配信中か確認。</li>
+            <li><b>配信が止まる・カクカク</b>：設定 → 出力 の映像ビットレートを 2000 程度に下げる。可能なら有線LAN。</li>
+            <li><b>著作権</b>：配信してよい音源だけを流してください（著作権のある曲は配信が止められることがあります）。</li>
+          </ul>
+        </div>
       </div>
       <div class="dlg-actions">
         <label class="check"><input type="checkbox" id="guide-noshow"> 次回から自動で表示しない</label>

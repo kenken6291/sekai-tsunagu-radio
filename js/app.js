@@ -1329,6 +1329,11 @@
       $$('[data-guide]').forEach(x => x.classList.toggle('active', x === t));
       $$('.guide-pane').forEach(p => p.hidden = p.id !== t.dataset.guide);
     });
+    // ガイド⑥の中の OBS タブ
+    $$('[data-obs]').forEach(t => t.onclick = () => {
+      $$('[data-obs]').forEach(x => x.classList.toggle('active', x === t));
+      $$('.obs-pane').forEach(p => p.hidden = p.id !== t.dataset.obs);
+    });
     $('#guide-noshow').checked = !!localStorage.getItem('stradio_guide_noshow');
     $('#guide-noshow').onchange = e => e.target.checked ? localStorage.setItem('stradio_guide_noshow', '1') : localStorage.removeItem('stradio_guide_noshow');
     $('#link-terms').onclick = () => openDlg('#dlg-terms');

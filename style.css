@@ -287,3 +287,7 @@ body.obs-clear #bg-layer { display: none !important; }
 .sub .yt-frame { max-width: 480px; }
 body.obs #pl-music { display: none !important; }
 #stream-state.warn { color: #fca5a5; font-weight: 700; }
+.obs-tabs { flex-wrap: wrap; margin: 8px 0; }
+.obs-tabs .tab { flex: 1 1 auto; padding: 7px 10px; font-size: 13px; }
+.obs-pane ul.steps, .obs-pane ol.steps ul { padding-left: 1.2em; }
+.obs-pane code { background: rgba(255,255,255,.08); padding: 1px 5px; border-radius: 5px; }
