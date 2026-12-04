@@ -5,13 +5,18 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>せかいつなぐラジオ BGV（OBS用の背景映像）</title>
 <!--
-  bgv.html — OBS で流す背景映像（BGV）v1.0.0
+  bgv.html — OBS で流す背景映像（BGV）v1.1.0
   ・6つのシーン：レコード／焚き火／夕焼けの湖／雨の夜の窓／月夜の海／オーロラ
+  ・実写風の動画シーン（Gemini/Veo で作った mp4 を assets/bgv/ に置く）：
+      森の木漏れ日 forest.mp4 ／ 波打ち際 beach.mp4 ／ 渓流 stream.mp4 ／
+      雪の夜 snow.mp4 ／ 桜 sakura.mp4 ／ 星空の山 stars.mp4
+    8秒ほどの短い動画でも、2枚を重ねて溶かしながら繰り返すので継ぎ目が目立ちません。
+    ファイルがまだ無いシーンのボタンは薄く表示され、自動切替でも飛ばします。
   ・ブラウザの中でずっと動き続けるので、継ぎ目なし・ファイル容量ゼロ
   ・OBS「ウィンドウキャプチャ」または「ブラウザ」ソースで使用
   操作：数字キー 1〜6 でシーン切替／C 自動切替／T 文字の表示／F 全画面／H メニュー
   URL例：bgv.html?scene=fire&title=みんなのラジオ&ui=0&cycle=300
-    scene = record | fire | lake | rain | ocean | aurora
+    scene = record | fire | lake | rain | ocean | aurora | forest | beach | stream | snow | sakura | stars
     title = 画面左上に出す番組名（省略で非表示）
     clock = 1 で時計を表示
     ui    = 0 でメニューを最初から隠す（マウスを動かすと出ます）
@@ -34,10 +39,18 @@
   #menu .sep { width: 1px; background: rgba(255,255,255,.2); margin: 0 4px; }
   #menu .hint { width: 100%; text-align: center; font-size: 12px; opacity: .7; }
   body.nocursor { cursor: none; }
+  .bgvid { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 1.5s linear; pointer-events: none; background: #000; }
+  .bgvid.show { opacity: 1; }
+  #vmsg { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; color: #cbd5e1; font-size: clamp(14px, 1.6vw, 22px); line-height: 1.8; pointer-events: none; }
+  #menu button.missing { opacity: .4; }
+  #menu .row-break { width: 100%; height: 0; }
 </style>
 </head>
 <body>
 <canvas id="cv"></canvas>
+<video class="bgvid" id="va" muted playsinline preload="auto"></video>
+<video class="bgvid" id="vb" muted playsinline preload="auto"></video>
+<div id="vmsg" hidden></div>
 <div id="fade"></div>
 <div id="overlay" hidden>
   <div class="onair">ON AIR</div>
@@ -51,11 +64,18 @@
   <button data-s="rain">🌧 雨の夜の窓</button>
   <button data-s="ocean">🌙 月夜の海</button>
   <button data-s="aurora">🌌 オーロラ</button>
+  <span class="row-break"></span>
+  <button data-s="forest">🌳 森の木漏れ日</button>
+  <button data-s="beach">🏖 波打ち際</button>
+  <button data-s="stream">🏞 渓流</button>
+  <button data-s="snow">❄ 雪の夜</button>
+  <button data-s="sakura">🌸 桜</button>
+  <button data-s="stars">🏔 星空の山</button>
   <span class="sep"></span>
   <button id="b-cycle" title="5分ごとに順番に切り替え">🔁 自動切替</button>
   <button id="b-text" title="ON AIR・番組名・時計">🅃 文字</button>
   <button id="b-full" title="全画面（F）">⛶ 全画面</button>
-  <div class="hint">数字キー 1〜6：シーン ／ C：自動切替 ／ T：文字 ／ F：全画面 ／ H：このメニュー（マウスを止めると自動で消えます）</div>
+  <div class="hint">数字キー 1〜9・0：シーン（下の段は実写風の動画） ／ C：自動切替 ／ T：文字 ／ F：全画面 ／ H：このメニュー（マウスを止めると自動で消えます）</div>
 </div>
 <script>
 (() => {
@@ -530,8 +550,59 @@
     return { draw, resize };
   }
 
+  /* ---------- 実写風の動画シーン（assets/bgv/*.mp4） ---------- */
+  // 2枚の video を交互に使い、終わる 1.5 秒前から次の再生を重ねて溶かす＝短い動画でも継ぎ目なし
+  const VIDEO_DIR = 'assets/bgv/';
+  const VIDEOS = { forest: 'forest.mp4', beach: 'beach.mp4', stream: 'stream.mp4', snow: 'snow.mp4', sakura: 'sakura.mp4', stars: 'stars.mp4' };
+  const vEls = [document.getElementById('va'), document.getElementById('vb')];
+  const vmsg = document.getElementById('vmsg');
+  const XFADE = 1.5;
+  function sceneVideo(file) {
+    return () => {
+      let active = 0, swapping = false, alive = true;
+      const src = VIDEO_DIR + file;
+      vEls.forEach(v => { v.onerror = null; v.classList.remove('show'); v.pause(); v.src = src; v.load(); });
+      vEls[0].onerror = () => {
+        if (!alive) return;
+        vmsg.hidden = false;
+        vmsg.textContent = '';
+        vmsg.append('この動画ファイルがまだありません', document.createElement('br'), src,
+          document.createElement('br'), '（Gemini で作った mp4 をこの名前で置いてください）');
+      };
+      vEls[0].play().then(() => { if (alive) vEls[0].classList.add('show'); }).catch(() => {});
+      function draw() {
+        ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+        const a = vEls[active], b = vEls[1 - active];
+        if (!a.duration || swapping) return;
+        if (a.duration - a.currentTime <= XFADE) {
+          swapping = true;
+          b.currentTime = 0;
+          b.play().then(() => {
+            b.classList.add('show'); a.classList.remove('show');
+            setTimeout(() => { if (alive) { a.pause(); active = 1 - active; swapping = false; } }, XFADE * 1000);
+          }).catch(() => { a.currentTime = 0; swapping = false; });
+        }
+      }
+      function stop() {
+        alive = false; vmsg.hidden = true;
+        vEls.forEach(v => { v.onerror = null; v.classList.remove('show'); v.pause(); });
+      }
+      return { draw, stop };
+    };
+  }
+
   /* ---------- シーン管理 ---------- */
   const SCENES = { record: sceneRecord, fire: sceneFire, lake: sceneLake, rain: sceneRain, ocean: sceneOcean, aurora: sceneAurora };
+  Object.keys(VIDEOS).forEach(k => SCENES[k] = sceneVideo(VIDEOS[k]));
+  const missing = new Set();
+  // 置いてある動画だけ使う（無いものはボタンを薄くし、自動切替で飛ばす）
+  Object.keys(VIDEOS).forEach(k => {
+    fetch(VIDEO_DIR + VIDEOS[k], { method: 'HEAD' }).then(r => { if (!r.ok) throw 0; }).catch(() => {
+      missing.add(k);
+      const b = document.querySelector('[data-s="' + k + '"]');
+      if (b) { b.classList.add('missing'); b.title = '動画ファイル ' + VIDEO_DIR + VIDEOS[k] + ' がまだありません'; }
+    });
+  });
   const ORDER = Object.keys(SCENES);
   const q = new URLSearchParams(location.search);
   let curName = SCENES[q.get('scene')] ? q.get('scene') : (localStorage.getItem('bgv_scene') || 'record');
@@ -542,6 +613,7 @@
   function setScene(name, withFade) {
     if (!SCENES[name]) return;
     const go = () => {
+      if (cur && cur.stop) cur.stop();
       curName = name; cur = SCENES[name](); if (cur.resize) cur.resize();
       try { localStorage.setItem('bgv_scene', name); } catch (e) {}
       document.querySelectorAll('[data-s]').forEach(b => b.classList.toggle('on', b.dataset.s === name));
@@ -573,7 +645,11 @@
   let cycleSec = Number(q.get('cycle')) || 0, cycleTimer = 0;
   function setCycle(sec) {
     cycleSec = sec; clearInterval(cycleTimer);
-    if (sec > 0) cycleTimer = setInterval(() => setScene(ORDER[(ORDER.indexOf(curName) + 1) % ORDER.length], true), sec * 1000);
+    if (sec > 0) cycleTimer = setInterval(() => {
+      let i = ORDER.indexOf(curName);
+      for (let n = 0; n < ORDER.length; n++) { i = (i + 1) % ORDER.length; if (!missing.has(ORDER[i])) break; }
+      setScene(ORDER[i], true);
+    }, sec * 1000);
     document.getElementById('b-cycle').classList.toggle('on', sec > 0);
   }
 
@@ -593,8 +669,8 @@
   document.getElementById('b-full').onclick = toggleFull;
   function toggleFull() { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => {}); }
   addEventListener('keydown', e => {
-    const i = Number(e.key);
-    if (i >= 1 && i <= ORDER.length) setScene(ORDER[i - 1], true);
+    const i = e.key === '0' ? 10 : Number(e.key);
+    if (i >= 1 && i <= Math.min(10, ORDER.length)) setScene(ORDER[i - 1], true);
     else if (e.key === 'c' || e.key === 'C') setCycle(cycleSec ? 0 : 300);
     else if (e.key === 't' || e.key === 'T') document.getElementById('b-text').click();
     else if (e.key === 'f' || e.key === 'F') toggleFull();
