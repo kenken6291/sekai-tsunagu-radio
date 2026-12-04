@@ -282,3 +282,7 @@ body.obs-clear #bg-layer { display: none !important; }
 .sns-bs i { background: #1185fe; }
 .sns-li i { background: #0a66c2; font-family: Arial, sans-serif; }
 .sns-mail i, .sns-sms i, .sns-more i, .sns-copy i { background: #475569; }
+#view-listen > #pl-music { margin-bottom: 14px; }
+#pl-music .yt-head { justify-content: space-between; }
+.sub .yt-frame { max-width: 480px; }
+body.obs #pl-music { display: none !important; }

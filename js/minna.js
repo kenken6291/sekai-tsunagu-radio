@@ -533,7 +533,7 @@
     try {
       if (!state.loaded || !state.byId[meta.trackId]) await loadAll();
       const t = state.byId[meta.trackId];
-      if (!t) return toast(`この曲は${M.NAME}であなたに公開されていないため再生できません`, 'err');
+      if (!t) return toast(`この曲は${M.NAME}であなたに公開されていません。主催者が ON AIR 中なら「🎧 ラジオの音声を聴く」で一緒に聴けます`, 'err');
       state.queue = [t];
       await playIndex(0);
     } catch (e) {

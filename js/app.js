@@ -498,10 +498,32 @@
     el.innerHTML = `
       <div class="who">📻 ${esc((window.Minna && window.Minna.name) || 'みんなのラジオ局')} · ${esc(l.nickname)} · ${time}</div>
       <div class="tr">${esc(l.srcText)}</div>
-      ${mine ? '' : '<div class="along"><button class="btn sm accent" type="button">🎧 一緒に聴く</button></div>'}`;
-    if (!mine) $('.along button', el).onclick = () => window.Minna && window.Minna.listenAlong(m);
+      ${mine ? '' : `<div class="along"><button class="btn sm accent" type="button">${m.youtubeId ? '▶ YouTubeで一緒に聴く' : '🎧 一緒に聴く'}</button></div>`}`;
+    if (!mine) $('.along button', el).onclick = () => musicAction(m, l, el);
     $('#subs').appendChild(el);
     $('#subs').scrollTop = $('#subs').scrollHeight;
+  }
+
+  /**
+   * 「一緒に聴く」
+   *  YouTube の曲 → その場で YouTube を埋め込み再生（曲の始まりからの経過時間に合わせる）
+   *  それ以外 → 主催者の音声配信に曲が入っているので「ラジオの音声」を聴く
+   *  （ON AIRでない時だけ、みんなのラジオ局の自分のアカウントで再生を試す）
+   */
+  function musicAction(m, l, box) {
+    if (m.youtubeId) return toggleLineYt(box, m, l.createdAt);
+    if (state.listening) return toast('🔊 この曲はラジオの音声で流れています（約15秒遅れ）');
+    if (state.room && state.room.onAir) { startListening(); toast('🎧 ラジオの音声を聴き始めました。曲も一緒に流れます', 'ok'); return; }
+    if (window.Minna) window.Minna.listenAlong(m);
+  }
+  function toggleLineYt(box, m, startedAt) {
+    let f = $('.yt-frame', box);
+    if (f) { f.remove(); return; }
+    const sec = Math.max(0, Math.round((Date.now() - Number(startedAt || Date.now())) / 1000));
+    f = document.createElement('div');
+    f.className = 'yt-frame';
+    f.innerHTML = `<iframe src="https://www.youtube.com/embed/${encodeURIComponent(m.youtubeId)}?autoplay=1&playsinline=1&rel=0${sec > 3 && sec < 3600 ? '&start=' + sec : ''}" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen title="${esc(m.title)}"></iframe>`;
+    box.appendChild(f);
   }
 
   /** 曲が始まったら番組の字幕でお知らせ（主催者のみ・設定でON） */
@@ -513,7 +535,8 @@
     try {
       const res = await Gas.call('postLine', {
         roomId: state.room.roomId, srcLang: myLang(), srcText: text, kind: 'music',
-        translations: { _music: JSON.stringify({ trackId: t.id, title: t.title, kind: t.kind }) }
+        // YouTube の曲は配信の音声に入らないため、動画IDも載せて聴く人が直接再生できるようにする（YouTube上で公開されている動画）
+        translations: { _music: JSON.stringify(Object.assign({ trackId: t.id, title: t.title, kind: t.kind }, t.source === 'youtube' && t.youtubeId ? { youtubeId: t.youtubeId } : {})) }
       });
       state.seen.add(res.line.lineId);
       addLine(res.line);
@@ -1106,6 +1129,16 @@
     sel.onchange = () => { Settings.save({ myLang: sel.value }); renderPubLines(); };
     $('#pl-btn').onclick = () => pub.sp ? stopPub() : startPub();
     $('#pl-share').onclick = () => openShare(pub.room);
+    // 字幕の「一緒に聴く」（字幕は描き直されるので、YouTube は字幕の上の枠で再生）
+    $('#pl-subs').addEventListener('click', e => {
+      const b = e.target.closest('[data-pmusic]'); if (!b) return;
+      const l = pub.lines.find(x => x.lineId === b.dataset.pmusic); const m = l && musicMeta(l);
+      if (!m) return;
+      if (m.youtubeId) { const box = $('#pl-music'); box.hidden = false; $('.yt-frame', box) && $('.yt-frame', box).remove(); toggleLineYt(box, m, l.createdAt); box.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); return; }
+      if (pub.sp) return toast('🔊 この曲はラジオの音声で流れています（約15秒遅れ）');
+      startPub(); toast('🎧 ラジオの音声を聴き始めました。曲も一緒に流れます', 'ok');
+    });
+    $('#pl-music-close').onclick = () => { const box = $('#pl-music'); const f = $('.yt-frame', box); if (f) f.remove(); box.hidden = true; };
     $('#pl-vol').oninput = e => { if (pub.sp) pub.sp.setVolume(Number(e.target.value) / 100); };
     if (room.country) window.Background.show([room.country]);
     renderYt($('#yt-pub'), room, stopPub);
@@ -1181,7 +1214,8 @@
       const time = new Date(l.createdAt).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
       const who = music ? '📻 ' + esc((window.Minna && window.Minna.name) || 'みんなのラジオ局') : l.kind === 'narration' ? '🎤 ナレーション' : l.kind === 'ai' ? '🤖 AI' : esc(l.nickname);
       const cls = music ? 'music' : (l.kind || 'speech');
-      return `<div class="sub ${cls}"><div class="who">${flag(l.country)} ${who} · ${time}</div><div class="tr">${esc(t)}</div>${!music && t !== l.srcText ? `<div class="src">${esc(C.LANGS[l.srcLang] || l.srcLang)}：${esc(l.srcText)}</div>` : ''}</div>`;
+      const along = music && !pub.obs ? `<div class="along"><button class="btn sm accent" type="button" data-pmusic="${esc(l.lineId)}">${music.youtubeId ? '▶ YouTubeで一緒に聴く' : '🎧 一緒に聴く'}</button></div>` : '';
+      return `<div class="sub ${cls}"><div class="who">${flag(l.country)} ${who} · ${time}</div><div class="tr">${esc(t)}</div>${!music && t !== l.srcText ? `<div class="src">${esc(C.LANGS[l.srcLang] || l.srcLang)}：${esc(l.srcText)}</div>` : ''}${along}</div>`;
     }).join('');
     box.scrollTop = box.scrollHeight;
   }
