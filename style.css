@@ -286,3 +286,4 @@ body.obs-clear #bg-layer { display: none !important; }
 #pl-music .yt-head { justify-content: space-between; }
 .sub .yt-frame { max-width: 480px; }
 body.obs #pl-music { display: none !important; }
+#stream-state.warn { color: #fca5a5; font-weight: 700; }

@@ -30,6 +30,14 @@
       if (!this.ctx) {
         this.ctx = new (window.AudioContext || window.webkitAudioContext)();
         this.recDest = this.ctx.createMediaStreamDestination();
+        // 何も鳴っていない時でも録音・配信の音声が途切れないよう、無音の音源を常につないでおく
+        // （つながっていないと MediaRecorder が中身の無いファイルを作り、聴く側で再生できなくなる）
+        try {
+          const keep = this.ctx.createConstantSource ? this.ctx.createConstantSource() : this.ctx.createOscillator();
+          const g = this.ctx.createGain(); g.gain.value = keep.offset ? 1 : 0;
+          if (keep.offset) keep.offset.value = 0;
+          keep.connect(g); g.connect(this.recDest); keep.start();
+        } catch (e) {}
       }
       if (this.ctx.state === 'suspended') await this.ctx.resume();
       return this.ctx;
@@ -415,8 +423,23 @@
       this.seq = 0;
       this.epoch = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
       this.active = true;
+      // 送っている音の大きさを見る（無音のまま配信していないかの確認用）
+      if (!this.analyser) {
+        try {
+          this.analyser = Audio.ctx.createAnalyser(); this.analyser.fftSize = 1024;
+          Audio.ctx.createMediaStreamSource(Audio.recDest.stream).connect(this.analyser);
+          this._buf = new Float32Array(this.analyser.fftSize);
+        } catch (e) { this.analyser = null; }
+      }
       this._rotate();
       this.timer = setInterval(() => this._rotate(), this.segMs);
+    },
+    /** いま送っている音の大きさ（0〜1） */
+    level() {
+      if (!this.analyser) return -1;
+      this.analyser.getFloatTimeDomainData(this._buf);
+      let peak = 0; for (let i = 0; i < this._buf.length; i++) { const v = Math.abs(this._buf[i]); if (v > peak) peak = v; }
+      return peak;
     },
     _newRec() {
       const opt = this.mime ? { mimeType: this.mime, audioBitsPerSecond: 32000 } : { audioBitsPerSecond: 32000 };
@@ -451,7 +474,10 @@
    *  デコードできない形式（一部のiPhoneでwebmなど）は <audio> で順番に再生する
    * ========================================================= */
   class StreamPlayer {
-    constructor() { this.ctx = null; this.out = null; this.next = 0; this.chain = Promise.resolve(); this.volume = 1; this.fallbackQ = []; this.el = null; this.onState = null; this.decodeFailed = false; }
+    constructor() { this.ctx = null; this.out = null; this.next = 0; this.chain = Promise.resolve(); this.volume = 1; this.fallbackQ = []; this.el = null; this.onState = null; this.decodeFailed = false; this.segCount = 0; this.silentRun = 0; this.failCount = 0; }
+    /** 届いた区切りが続けて無音か（主催者のマイクOFF・YouTubeの曲だけ、など） */
+    get silent() { return this.segCount >= 2 && this.silentRun >= 2; }
+    get suspended() { return !!(this.ctx && this.ctx.state !== 'running'); }
     async start() {
       this.ctx = await Audio.ensureCtx();
       this.out = this.ctx.createGain();
@@ -469,6 +495,7 @@
     async _push(seg) {
       if (!this.running) return;
       const u8 = b64ToBytes(seg.data);
+      if (u8.byteLength < 1000) { this.segCount++; this.silentRun++; return; }   // 中身の無い区切り（無音）は飛ばす
       if (!this.decodeFailed) {
         try {
           const buf = await this.ctx.decodeAudioData(u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength));
@@ -487,6 +514,10 @@
     }
     _schedule(buf) {
       const ctx = this.ctx, now = ctx.currentTime;
+      // 無音チェック（間引いて最大値を見る）
+      const ch = buf.getChannelData(0); let peak = 0;
+      for (let i = 0; i < ch.length; i += 32) { const v = Math.abs(ch[i]); if (v > peak) peak = v; }
+      this.segCount++; this.silentRun = peak < 0.003 ? this.silentRun + 1 : 0;
       if (this.next - now > 20) return;               // 20秒以上たまったら捨てて追いつく
       if (this.next < now + 0.05) {                    // 途切れた（初回・電波が悪い）→ 3.5秒ためてから再開（途切れにくくする）
         this.next = now + 3.5;
@@ -530,10 +561,20 @@
     }
   }
 
+  /** 音のテスト：この端末のスピーカーから「ポーン」と鳴らす（配信・録音には入らない） */
+  async function beep() {
+    const ctx = await Audio.ensureCtx();
+    const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime;
+    o.type = 'sine'; o.frequency.setValueAtTime(880, t); o.frequency.exponentialRampToValueAtTime(660, t + 0.5);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.4, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.7);
+    o.connect(g); g.connect(ctx.destination); o.start(t); o.stop(t + 0.75);
+    return ctx.state;
+  }
+
   async function blobToB64(blob) {
     const buf = new Uint8Array(await blob.arrayBuffer());
     return bytesToB64(buf);
   }
 
-  window.AudioKit = { Audio, Mic, Player, Recorder, LiveSession, Streamer, StreamPlayer, blobToB64, b64ToBytes };
+  window.AudioKit = { Audio, Mic, Player, Recorder, LiveSession, Streamer, StreamPlayer, beep, blobToB64, b64ToBytes };
 })();

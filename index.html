@@ -185,6 +185,7 @@
         <div class="ctl-row small">
           <label>字幕の言語 <select id="pl-lang"></select></label>
           <button class="btn sm" id="pl-share" type="button">📤 この番組をシェア</button>
+          <button class="btn sm ghost" id="pl-test" type="button">🔈 音のテスト</button>
         </div>
         <p class="hint">ログインなしで聴けます。音声は放送より15秒ほど遅れて届きます。番組に参加して話すには <a class="link" id="pl-join" href="./">会員登録・ログイン</a> し、主催者に許可メンバーへ追加してもらってください。</p>
       </div>
@@ -218,6 +219,7 @@
           <div class="listen-row">
             <button class="btn primary big" id="btn-listen" type="button">🎧 ラジオの音声を聴く</button>
             <label class="minna-vol" title="音量">🔊<input type="range" id="listen-vol" min="0" max="100" step="1" value="90"></label>
+            <button class="btn sm ghost" id="btn-sound-test" type="button" title="この端末から音が出るか確かめます">🔈 音のテスト</button>
           </div>
           <div id="listen-state" class="vad-state"></div>
           <div class="yt-box" id="yt-room" hidden></div>

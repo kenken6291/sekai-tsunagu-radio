@@ -384,10 +384,15 @@
     updateListenUi(r);
   }
   function listenText(r, sp) {
+    if (sp && sp.suspended) return '🔇 音が止められています。画面のどこかをタップしてください';
     if (!r) return '受信を始めています…';
     const who = typeof r.listeners === 'number' ? ` · 👂 ${r.listeners}人が聴いています` : '';
-    if (r.live) return (sp && sp.buffered > 0.2 ? '🔊 放送中（約15秒遅れ）' : '⏳ 音声を受信中…') + who;
-    if (r.onAir) return '⏳ ON AIR中です。主催者の音声配信を待っています…' + who;
+    if (r.live) {
+      if (sp && sp.silent) return '📭 音声は届いていますが無音です（主催者のマイクがOFF、またはYouTube登録の曲は配信に入りません）' + who;
+      if (sp && sp.decodeFailed) return '🔊 放送中（この端末では区切りごとに再生しています）' + who;
+      return (sp && sp.buffered > 0.2 ? '🔊 放送中（約15秒遅れ）' : '⏳ 音声を受信中…（最初は10秒ほどかかります）') + who;
+    }
+    if (r.onAir) return '⏳ ON AIR中ですが、主催者の「📡 音声配信」がOFFです（字幕は届きます）' + who;
     return '💤 いまは放送していません。ON AIRになると自動で流れます' + who;
   }
   function updateListenUi(r) {
@@ -448,6 +453,7 @@
     state.upBusy = true;
     while (state.upQ.length && state.room) {
       const seg = state.upQ.shift();
+      if (seg.blob.size < 400) continue;   // 中身の無い区切りは送らない
       try {
         const data = await blobToB64(seg.blob);
         const r = await Gas.call('streamPush', { roomId: state.room.roomId, epoch: seg.epoch, seq: seg.seq, mime: seg.mime, durMs: seg.durMs, data });
@@ -468,10 +474,27 @@
     b.textContent = on ? '📡 音声配信中（押すと停止）' : '📡 音声配信 OFF';
     b.classList.toggle('on', on);
     const vis = state.room && state.room.visibility;
-    $('#stream-state').textContent = on
-      ? `👂 ${state.listeners || 0}人が受信中${state.streamErr ? ' · ⚠ 送信が不安定' : ''}${vis === 'private' ? ' · ⚠ 非公開のため誰も聴けません' : ''}`
-      : '';
+    const st = $('#stream-state');
+    let warn = false, txt = '';
+    if (on) {
+      const lv = state.sendLevel;
+      const bar = lv < 0 ? '' : ' · 🎚 ' + '▮'.repeat(Math.min(5, Math.ceil(lv * 10))).padEnd(5, '▯');
+      txt = `👂 ${state.listeners || 0}人が受信中${bar}${state.streamErr ? ' · ⚠ 送信が不安定' : ''}${vis === 'private' ? ' · ⚠ 非公開のため誰も聴けません' : ''}`;
+      if (state.silentSec >= 8) { warn = true; txt += ' · ⚠ 無音が続いています：🎙 マイクON・AIナレーション・音声ファイルの曲で音が入ります（YouTube登録の曲は配信に入りません）'; }
+    } else if (state.room && state.room.isOwner && state.room.onAir) {
+      warn = true; txt = '⚠ ON AIR中ですが、この画面からは音声を配信していません。聴く人に音を届けるには 📡 を押してください';
+    }
+    st.textContent = txt;
+    st.classList.toggle('warn', warn);
   }
+  // 送っている音の大きさを1秒ごとに確認
+  setInterval(() => {
+    if (!Streamer.active) { state.silentSec = 0; return; }
+    const lv = Streamer.level();
+    state.sendLevel = lv;
+    state.silentSec = lv >= 0 && lv < 0.003 ? (state.silentSec || 0) + 1 : 0;
+    updateStreamUi();
+  }, 1000);
 
   function myLang() { return $('#my-lang').value || 'ja'; }
 
@@ -528,6 +551,7 @@
 
   /** 曲が始まったら番組の字幕でお知らせ（主催者のみ・設定でON） */
   async function announceTrack(t, o) {
+    if (t.source === 'youtube' && Streamer.active) toast('⚠ YouTube登録の曲は音声配信に入りません。聴く人には「▶ YouTubeで一緒に聴く」が出ます（配信にも入れたい曲は、みんなのラジオ局で音声ファイルとして登録してください）', 'err');
     if (!state.room || !state.room.isOwner || !o.notify) return;
     const text = t.kind === 'podcast'
       ? `🎙 いま流れているエピソード：${t.showName ? t.showName + '「' + t.title + '」' : t.title}`
@@ -709,6 +733,7 @@
     };
     $('#stream-auto').onchange = e => Settings.save({ streamAuto: e.target.checked });
     $('#btn-listen').onclick = () => state.listening ? stopListening() : startListening();
+    $('#btn-sound-test').onclick = soundTest;
     $('#listen-vol').oninput = e => { if (state.sp) state.sp.setVolume(Number(e.target.value) / 100); };
 
     // 録音アーカイブ
@@ -1129,6 +1154,7 @@
     sel.onchange = () => { Settings.save({ myLang: sel.value }); renderPubLines(); };
     $('#pl-btn').onclick = () => pub.sp ? stopPub() : startPub();
     $('#pl-share').onclick = () => openShare(pub.room);
+    $('#pl-test').onclick = soundTest;
     // 字幕の「一緒に聴く」（字幕は描き直されるので、YouTube は字幕の上の枠で再生）
     $('#pl-subs').addEventListener('click', e => {
       const b = e.target.closest('[data-pmusic]'); if (!b) return;
@@ -1308,6 +1334,21 @@
     $('#link-terms').onclick = () => openDlg('#dlg-terms');
     $('#link-terms-footer').onclick = () => openDlg('#dlg-terms');
   }
+
+  /** 🔈 音のテスト：この端末から音が出るか確かめる */
+  async function soundTest() {
+    try {
+      const st = await window.AudioKit.beep();
+      toast(st === 'running'
+        ? '🔈「ポーン」と聞こえましたか？ 聞こえなければ、スマホの音量（メディアの音量）・消音・Bluetoothの接続先を確認してください'
+        : '🔇 ブラウザが音を止めています。もう一度押してください', st === 'running' ? 'ok' : 'err');
+    } catch (e) { toast('音を出せません：' + e.message, 'err'); }
+  }
+  // 画面をタップしたら、止められていた音を再開（スマホのブラウザ対策）
+  document.addEventListener('pointerdown', () => {
+    const ctx = window.AudioKit.Audio.ctx;
+    if (ctx && ctx.state === 'suspended' && (state.listening || pub.sp)) ctx.resume().catch(() => {});
+  }, true);
 
   function bindAll() {
     bindAuth(); bindHome(); bindStudio(); bindManage(); bindShare(); bindSettings(); bindDialogs();
