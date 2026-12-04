@@ -1,0 +1,871 @@
+/**
+ * app.js — 画面制御（認証 / ホーム / スタジオ / 公開設定 / 共有 / アーカイブ / 設定 / ガイド）
+ */
+(function () {
+  const C = window.APP_CONFIG;
+  const { Mic, Player, Recorder, LiveSession, blobToB64, b64ToBytes } = window.AudioKit;
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const VOICES = ['Kore', 'Puck', 'Charon', 'Aoede', 'Fenrir', 'Leda', 'Orus', 'Zephyr', 'Callirrhoe', 'Autonoe', 'Enceladus', 'Iapetus', 'Umbriel', 'Algieba', 'Despina', 'Erinome', 'Achernar', 'Gacrux', 'Sulafat', 'Vindemiatrix'];
+
+  const state = {
+    user: null,
+    room: null,
+    lines: [],
+    seen: new Set(),
+    since: 0,
+    pollTimer: 0,
+    mic: new Mic(),
+    live: null,
+    busy: 0,
+    trCache: {},
+    recTimer: 0
+  };
+  Player.mic = state.mic;
+
+  /* =========================================================
+   * 共通UI
+   * ========================================================= */
+  let toastTimer;
+  function toast(msg, type) {
+    const t = $('#toast');
+    t.textContent = msg; t.className = 'toast ' + (type || ''); t.hidden = false;
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.hidden = true, type === 'err' ? 6000 : 3200);
+  }
+  function loading(on, text) { $('#loading').hidden = !on; if (text) $('#loading-text').textContent = text; }
+  async function run(fn, text) {
+    loading(true, text || '処理中…');
+    try { return await fn(); }
+    catch (e) { handleErr(e); }
+    finally { loading(false); }
+  }
+  function handleErr(e) {
+    console.error(e);
+    if (e.code === 'SESSION') { Gas.setToken(''); showView('auth'); }
+    if (e.code === 'MUST_CHANGE') { showView('change'); }
+    toast(e.message || String(e), 'err');
+  }
+  function showView(name) {
+    $$('.view').forEach(v => v.hidden = v.id !== 'view-' + name);
+    $('#btn-logout').hidden = !(name === 'home' || name === 'room' || name === 'change');
+    window.scrollTo(0, 0);
+  }
+  function openDlg(id) { const d = $(id); if (!d.open) d.showModal(); }
+  function closeDlg(id) { const d = $(id); if (d.open) d.close(); }
+
+  function fillCountry(sel, val) {
+    sel.innerHTML = Object.entries(C.COUNTRIES).map(([k, v]) => `<option value="${k}">${v.flag} ${esc(v.name)}</option>`).join('');
+    if (val) sel.value = val;
+  }
+  function fillLang(sel, val) {
+    sel.innerHTML = Object.entries(C.LANGS).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('');
+    if (val) sel.value = val;
+  }
+  function langChecks(box, selected) {
+    box.innerHTML = Object.entries(C.LANGS).map(([k, v]) =>
+      `<label><input type="checkbox" value="${k}" ${selected.includes(k) ? 'checked' : ''}> ${esc(v)}</label>`).join('');
+  }
+  const checkedLangs = box => $$('input:checked', box).map(i => i.value);
+  const flag = c => (C.COUNTRIES[c] || {}).flag || '🏳';
+  const cname = c => (C.COUNTRIES[c] || {}).name || c || '';
+
+  /** パスワード表示/非表示ボタンを全パスワード欄に付与 */
+  function attachEyes(root = document) {
+    $$('.pw-wrap', root).forEach(w => {
+      if ($('.pw-eye', w)) return;
+      const input = $('input', w);
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'pw-eye'; b.textContent = '👁'; b.setAttribute('aria-label', 'パスワードを表示');
+      b.addEventListener('click', () => {
+        const show = input.type === 'password';
+        input.type = show ? 'text' : 'password';
+        b.textContent = show ? '🙈' : '👁';
+        b.setAttribute('aria-label', show ? 'パスワードを隠す' : 'パスワードを表示');
+      });
+      w.appendChild(b);
+    });
+  }
+
+  /* =========================================================
+   * 起動
+   * ========================================================= */
+  async function boot() {
+    $('#app-version').textContent = C.VERSION;
+    $('#footer-version').textContent = C.VERSION;
+    document.title = C.APP_NAME + ' ' + C.VERSION;
+    attachEyes();
+    fillCountry($('#reg-country'), 'JP'); fillLang($('#reg-lang'), 'ja');
+    fillCountry($('#me-country')); fillLang($('#me-lang'));
+    fillLang($('#my-lang'), Settings.get().myLang);
+    fillLang($('#live-target'), 'en');
+    langChecks($('#room-langs'), ['ja', 'en']);
+    $$('.voice-select').forEach(s => s.innerHTML = VOICES.map(v => `<option>${v}</option>`).join(''));
+    window.Background.init();
+    bindAll();
+    updateChips();
+
+    if (!localStorage.getItem('stradio_guide_noshow')) setTimeout(() => openDlg('#dlg-guide'), 600);
+    if (!Settings.get().gasUrl) { showView('auth'); toast('最初に ⚙ 設定 でGASのURLを入力してください'); return; }
+    loadAssets();
+
+    if (Gas.token) {
+      try {
+        const r = await Gas.call('me');
+        state.user = r.user;
+        if (r.mustChange) return showView('change');
+        return enterHome();
+      } catch (e) { Gas.setToken(''); }
+    }
+    showView('auth');
+  }
+
+  async function loadAssets() {
+    try { const r = await Gas.call('getAssets'); window.Background.setAssets(r.assets); }
+    catch (e) { /* 未ログインでも可。失敗時は地球儀 */ }
+    window.Background.show([Settings.get().myLang === 'ja' ? 'JP' : 'US']);
+  }
+
+  /* =========================================================
+   * 認証
+   * ========================================================= */
+  function bindAuth() {
+    $$('#view-auth .tab').forEach(t => t.addEventListener('click', () => {
+      $$('#view-auth .tab').forEach(x => x.classList.toggle('active', x === t));
+      $('#form-login').hidden = t.dataset.tab !== 'login';
+      $('#form-register').hidden = t.dataset.tab !== 'register';
+      $('#form-forgot').hidden = true;
+    }));
+    $('#link-forgot').onclick = () => { $('#form-login').hidden = true; $('#form-forgot').hidden = false; };
+    $('#link-back-login').onclick = () => { $('#form-login').hidden = false; $('#form-forgot').hidden = true; };
+
+    // 同意チェック4つ＋必須入力が揃うまで登録ボタンは押せない
+    const reg = $('#form-register');
+    const agreeNames = ['terms', 'disclaimer', 'selfResponsibility', 'partiesResolve'];
+    const updateReg = () => {
+      const allAgree = agreeNames.every(n => reg.elements[n].checked);
+      $('#btn-register').disabled = !(allAgree && reg.elements.email.value.trim() && reg.elements.nickname.value.trim());
+    };
+    reg.addEventListener('input', updateReg); reg.addEventListener('change', updateReg);
+    $('#reg-country').addEventListener('change', e => { const c = C.COUNTRIES[e.target.value]; if (c) $('#reg-lang').value = c.lang; });
+
+    reg.addEventListener('submit', e => {
+      e.preventDefault();
+      const f = reg.elements;
+      if (!agreeNames.every(n => f[n].checked)) return toast('すべての同意項目にチェックしてください', 'err');
+      run(async () => {
+        const r = await Gas.call('register', {
+          email: f.email.value, nickname: f.nickname.value, country: f.country.value, lang: f.lang.value,
+          agree: { terms: f.terms.checked, disclaimer: f.disclaimer.checked, selfResponsibility: f.selfResponsibility.checked, partiesResolve: f.partiesResolve.checked }
+        });
+        toast(r.message + '（迷惑メールフォルダもご確認ください）', 'ok');
+        $('#form-login').elements.email.value = f.email.value;
+        reg.reset(); updateReg();
+        $$('#view-auth .tab')[0].click();
+      }, '登録中…');
+    });
+
+    $('#form-login').addEventListener('submit', e => {
+      e.preventDefault();
+      const f = e.target.elements;
+      run(async () => {
+        const r = await Gas.call('login', { email: f.email.value, password: f.password.value });
+        Gas.setToken(r.token); state.user = r.user;
+        f.password.value = '';
+        if (r.mustChange) { showView('change'); toast('新しいパスワードを設定してください'); }
+        else enterHome();
+      }, 'ログイン中…');
+    });
+
+    $('#form-forgot').addEventListener('submit', e => {
+      e.preventDefault();
+      run(async () => {
+        const r = await Gas.call('forgotPassword', { email: e.target.elements.email.value });
+        toast(r.message, 'ok');
+        $('#link-back-login').click();
+      }, '送信中…');
+    });
+
+    $('#form-change').addEventListener('submit', e => {
+      e.preventDefault();
+      const f = e.target.elements;
+      if (f.newPassword.value !== f.confirm.value) return toast('確認用パスワードが一致しません', 'err');
+      run(async () => {
+        const r = await Gas.call('changePassword', { currentPassword: f.currentPassword.value, newPassword: f.newPassword.value });
+        state.user = r.user;
+        e.target.reset();
+        toast('パスワードを変更しました。ようこそ！', 'ok');
+        enterHome();
+      }, '変更中…');
+    });
+
+    $('#btn-logout').onclick = async () => {
+      if (!confirm('ログアウトしますか？')) return;
+      leaveRoom();
+      try { await Gas.call('logout'); } catch (e) {}
+      Gas.setToken(''); state.user = null; showView('auth');
+    };
+  }
+
+  /* =========================================================
+   * ホーム
+   * ========================================================= */
+  async function enterHome() {
+    const u = state.user;
+    $('#me-nick').textContent = u.nickname;
+    $('#me-flag').textContent = flag(u.country);
+    $('#me-country').value = u.country || 'JP';
+    $('#me-lang').value = u.lang || 'ja';
+    if (!Settings.get().myLang || Settings.get().myLang !== u.lang) { Settings.save({ myLang: u.lang || 'ja' }); $('#my-lang').value = u.lang || 'ja'; }
+    $('#key-warning').hidden = Settings.hasKey();
+    showView('home');
+    loadAssets();
+    const pending = new URLSearchParams(location.search).get('room') || sessionStorage.getItem('stradio_pending_room');
+    if (pending) {
+      sessionStorage.removeItem('stradio_pending_room');
+      history.replaceState(null, '', location.pathname);
+      return openRoom(pending);
+    }
+    loadRooms();
+  }
+
+  async function loadRooms() {
+    try {
+      const r = await Gas.call('listRooms');
+      renderRooms($('#list-owned'), r.owned, '番組はまだありません。上のフォームから作ってみましょう。');
+      renderRooms($('#list-shared'), r.shared, '招待されている番組はありません。');
+    } catch (e) { handleErr(e); }
+  }
+  function renderRooms(box, rooms, emptyMsg) {
+    if (!rooms.length) { box.innerHTML = `<div class="empty">${emptyMsg}</div>`; return; }
+    box.innerHTML = rooms.map(r => `
+      <div class="room-item">
+        <div>
+          <div class="t">${esc(r.title)}</div>
+          <div class="m">
+            <span class="badge ${r.visibility}">${r.visibility === 'limited' ? '限定公開' : '非公開'}</span>
+            ${r.onAir ? '<span class="badge onair">● ON AIR</span>' : ''}
+            ${r.isOwner ? '' : '主催：' + esc(r.ownerNickname) + '　'}${r.langs.map(l => esc(C.LANGS[l] || l)).join('・')}
+          </div>
+        </div>
+        <button class="btn primary sm" data-open="${esc(r.roomId)}">${r.isOwner ? 'スタジオへ' : '視聴・参加'}</button>
+      </div>`).join('');
+    $$('[data-open]', box).forEach(b => b.onclick = () => openRoom(b.dataset.open));
+  }
+
+  function bindHome() {
+    $('#form-room').addEventListener('submit', e => {
+      e.preventDefault();
+      const f = e.target.elements;
+      const langs = checkedLangs($('#room-langs'));
+      if (!langs.length) return toast('翻訳する言語を1つ以上選んでください', 'err');
+      run(async () => {
+        const r = await Gas.call('createRoom', { title: f.title.value, description: f.description.value, langs, country: state.user.country });
+        e.target.reset(); langChecks($('#room-langs'), ['ja', 'en']);
+        toast('番組を作成しました（非公開）', 'ok');
+        openRoom(r.room.roomId);
+      }, '作成中…');
+    });
+    const saveProfile = () => run(async () => {
+      const r = await Gas.call('updateProfile', { country: $('#me-country').value, lang: $('#me-lang').value });
+      state.user = r.user; $('#me-flag').textContent = flag(r.user.country);
+      Settings.save({ myLang: r.user.lang }); $('#my-lang').value = r.user.lang;
+      toast('プロフィールを更新しました', 'ok');
+    });
+    $('#me-country').onchange = saveProfile;
+    $('#me-lang').onchange = saveProfile;
+  }
+
+  /* =========================================================
+   * スタジオ（ルーム）
+   * ========================================================= */
+  async function openRoom(roomId) {
+    await run(async () => {
+      const r = await Gas.call('getRoom', { roomId });
+      state.room = r.room;
+      state.lines = []; state.seen = new Set(); state.since = Date.now() - 6 * 60 * 60 * 1000;
+      $('#subs').innerHTML = '';
+      renderRoomHeader();
+      $('#host-panel').hidden = !r.room.isOwner;
+      $('#btn-manage').hidden = !r.room.isOwner;
+      $('#tts-incoming').checked = Settings.get().ttsIncoming;
+      showView('room');
+      updateConnections();
+      await poll(true);
+      startPolling();
+    }, '番組を開いています…');
+  }
+
+  function renderRoomHeader() {
+    const r = state.room;
+    $('#room-title').textContent = r.title;
+    const v = $('#room-vis');
+    v.className = 'badge ' + r.visibility;
+    v.textContent = r.visibility === 'limited' ? '👥 限定公開' : '🔒 非公開';
+    $('#room-onair').hidden = !r.onAir;
+    const b = $('#btn-onair');
+    b.textContent = r.onAir ? '⏹ ON AIR終了' : '🔴 ON AIR開始';
+    b.classList.toggle('on', r.onAir);
+  }
+
+  function leaveRoom() {
+    clearInterval(state.pollTimer); state.pollTimer = 0;
+    if (state.live) { state.live.close(); state.live = null; state.mic.liveSink = null; $('#btn-live').textContent = '接続'; }
+    state.mic.stop(); updateMicBtn();
+    Player.clear();
+    if (Recorder.active) toast('録音中でした。アーカイブ保存は行われていません', 'err');
+    state.room = null;
+  }
+
+  function startPolling() {
+    clearInterval(state.pollTimer);
+    state.pollTimer = setInterval(() => { if (!document.hidden) poll(false); }, C.POLL_MS);
+  }
+
+  async function poll(initial) {
+    if (!state.room) return;
+    try {
+      const r = await Gas.call('getLines', { roomId: state.room.roomId, since: state.since });
+      if (state.room.onAir !== r.onAir) { state.room.onAir = r.onAir; renderRoomHeader(); }
+      r.lines.forEach(l => {
+        state.since = Math.max(state.since, l.createdAt);
+        if (state.seen.has(l.lineId)) return;
+        state.seen.add(l.lineId);
+        addLine(l);
+        if (!initial && l.userId !== state.user.userId && $('#tts-incoming').checked) speakLine(l);
+      });
+      if (r.lines.length) updateConnections();
+    } catch (e) {
+      if (e.code === 'SESSION' || /権限/.test(e.message)) { clearInterval(state.pollTimer); handleErr(e); }
+      else console.warn('poll', e.message);
+    }
+  }
+
+  function myLang() { return $('#my-lang').value || 'ja'; }
+
+  function lineText(l) {
+    const ml = myLang();
+    if (l.translations && l.translations[ml]) return l.translations[ml];
+    if (l.srcLang === ml) return l.srcText;
+    if (state.trCache[l.lineId]) return state.trCache[l.lineId];
+    return null;
+  }
+
+  function addLine(l, pendingEl) {
+    state.lines.push(l);
+    const el = pendingEl || document.createElement('div');
+    el.className = 'sub ' + (l.userId === state.user.userId ? 'mine ' : '') + (l.kind || 'speech');
+    el.dataset.id = l.lineId;
+    const t = lineText(l);
+    const time = new Date(l.createdAt).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
+    const who = l.kind === 'narration' ? '🎤 ナレーション' : l.kind === 'ai' ? '🤖 AI' : esc(l.nickname);
+    el.innerHTML = `
+      <div class="who">${flag(l.country)} ${who} · ${time} <button class="replay" title="読み上げ">🔊</button></div>
+      <div class="tr">${esc(t || l.srcText)}</div>
+      ${t && t !== l.srcText ? `<div class="src">${esc(C.LANGS[l.srcLang] || l.srcLang)}：${esc(l.srcText)}</div>` : ''}`;
+    $('.replay', el).onclick = () => speakLine(l, true);
+    if (!pendingEl) $('#subs').appendChild(el);
+    $('#subs').scrollTop = $('#subs').scrollHeight;
+    // 自分の言語の訳が無ければ（キーがあれば）補完
+    if (!t && l.srcLang !== myLang() && Settings.hasKey()) {
+      Gemini.translateText(l.srcText, l.srcLang, [myLang()]).then(tr => {
+        const v = tr[myLang()]; if (!v) return;
+        state.trCache[l.lineId] = v;
+        $('.tr', el).textContent = v;
+        if (!$('.src', el)) el.insertAdjacentHTML('beforeend', `<div class="src">${esc(C.LANGS[l.srcLang] || l.srcLang)}：${esc(l.srcText)}</div>`);
+      }).catch(() => {});
+    }
+  }
+
+  function pendingBubble(text) {
+    const el = document.createElement('div');
+    el.className = 'sub mine pending';
+    el.innerHTML = `<div class="who">${flag(state.user.country)} ${esc(state.user.nickname)}</div><div class="tr">${esc(text)}</div>`;
+    $('#subs').appendChild(el); $('#subs').scrollTop = $('#subs').scrollHeight;
+    return el;
+  }
+
+  /** 1行を読み上げ（Gemini TTS → 失敗/キー無しはブラウザ音声） */
+  async function speakLine(l, manual) {
+    let text = lineText(l);
+    const ml = myLang();
+    if (!text && l.srcLang !== ml && Settings.hasKey()) {
+      try { const tr = await Gemini.translateText(l.srcText, l.srcLang, [ml]); text = tr[ml]; state.trCache[l.lineId] = text; } catch (e) {}
+    }
+    if (!text) { text = l.srcText; }
+    const voice = l.kind === 'narration' ? Settings.get().narratorVoice : Settings.get().ttsVoice;
+    const lang = lineText(l) ? ml : l.srcLang;
+    if (Settings.hasKey()) {
+      try { const pcm = await Gemini.tts(text, voice); if (pcm) return Player.enqueue({ pcm }); }
+      catch (e) { console.warn('TTS失敗→ブラウザ音声', e.message); if (manual) toast('Gemini TTSに失敗したためブラウザ音声で再生します'); }
+    }
+    Player.enqueue({ text: Gemini.sanitizeSpeech(text), lang });
+  }
+
+  function updateConnections() {
+    const cs = [];
+    if (state.user) cs.push(state.user.country);
+    if (state.room && state.room.country) cs.push(state.room.country);
+    state.lines.slice(-50).forEach(l => l.country && cs.push(l.country));
+    const uniq = [...new Set(cs.filter(Boolean))];
+    $('#room-conn').textContent = uniq.map(c => flag(c) + cname(c)).join(' ↔ ') || '🌏';
+    window.Background.show(uniq);
+  }
+
+  function contextText(n = 4) {
+    return state.lines.slice(-n).map(l => `${l.nickname}: ${l.srcText}`).join('\n');
+  }
+  function transcriptText() {
+    return state.lines.map(l => {
+      const t = new Date(l.createdAt).toLocaleTimeString('ja-JP');
+      const tr = Object.entries(l.translations || {}).map(([k, v]) => `  [${k}] ${v}`).join('\n');
+      return `[${t}] ${l.nickname}(${l.srcLang}): ${l.srcText}${tr ? '\n' + tr : ''}`;
+    }).join('\n');
+  }
+
+  /* ---------- マイク・VAD ---------- */
+  function updateMicBtn() {
+    const b = $('#btn-mic');
+    b.textContent = state.mic.running ? '⏹ マイクOFF' : '🎙 マイクON';
+    b.classList.toggle('on', state.mic.running);
+    if (!state.mic.running) setVad('マイクはオフです', '');
+  }
+  function setVad(text, cls) { const e = $('#vad-state'); e.textContent = text; e.className = 'vad-state ' + (cls || ''); }
+
+  state.mic.onLevel = rms => { $('#meter-bar').style.width = Math.min(100, rms * 900) + '%'; };
+  state.mic.onState = (s, info) => {
+    if (state.busy && s === 'listening') return setVad(`翻訳中…（${state.busy}件）続けて話せます`, 'busy');
+    if (state.live) return setVad('🤖 Gemini Live 接続中：そのまま話してください', 'speaking');
+    ({
+      idle: () => setVad('マイクはオフです'),
+      listening: () => setVad(state.mic.mode === 'manual' ? '「▶ 話しはじめ」を押してください' : '🎧 どうぞ話してください'),
+      speaking: () => setVad('🗣 聞き取り中…', 'speaking'),
+      pause: () => setVad(`… 間を待っています（あと${(info.remain / 1000).toFixed(1)}秒で送信）`, 'pause'),
+      recording: () => setVad('⏺ 録音中…話し終えたら「📤 今すぐ送信」', 'speaking')
+    }[s] || (() => {}))();
+  };
+  state.mic.onSegment = (wav, ms) => handleSegment(wav, ms);
+
+  async function handleSegment(wav) {
+    if (!state.room) return;
+    if (!Settings.hasKey()) return toast('サーバーにGemini APIキーが未登録のため翻訳できません（管理者に連絡してください）', 'err');
+    state.busy++;
+    setVad(`翻訳中…（${state.busy}件）続けて話せます`, 'busy');
+    const bubble = pendingBubble('🔄 聞き取り・翻訳中…');
+    try {
+      const targets = [...new Set(state.room.langs.filter(Boolean))];
+      const r = await Gemini.transcribeAndTranslate(wav, myLang(), targets, contextText());
+      if (!r.transcript) { bubble.remove(); toast('音声を聞き取れませんでした。もう一度お話しください'); return; }
+      delete r.translations[r.lang];
+      const res = await Gas.call('postLine', { roomId: state.room.roomId, srcLang: r.lang || myLang(), srcText: r.transcript, translations: r.translations, kind: 'speech' });
+      state.seen.add(res.line.lineId);
+      bubble.classList.remove('pending');
+      addLine(res.line, bubble);
+      updateConnections();
+    } catch (e) {
+      bubble.remove(); handleErr(e);
+    } finally {
+      state.busy--;
+      if (!state.busy) state.mic.onState(state.mic.state, {});
+    }
+  }
+
+  function bindStudio() {
+    $('#btn-back').onclick = () => { leaveRoom(); enterHome(); };
+    $('#btn-mic').onclick = async () => {
+      try {
+        if (state.mic.running) state.mic.stop(); else await state.mic.start();
+      } catch (e) { toast('マイクを使えません：ブラウザのマイク許可を確認してください（' + e.message + '）', 'err'); }
+      updateMicBtn();
+    };
+    $('#mic-mode').onchange = e => {
+      state.mic.setMode(e.target.value);
+      $('#btn-rec-start').hidden = e.target.value !== 'manual';
+    };
+    $('#btn-rec-start').onclick = () => { if (!state.mic.running) return toast('先にマイクをONにしてください'); state.mic.manualStart(); };
+    $('#btn-send').onclick = () => state.mic.forceSend();
+    $('#btn-cancel').onclick = () => { state.mic.cancel(); toast('取り消しました'); };
+    $('#my-lang').onchange = e => Settings.save({ myLang: e.target.value });
+    const sl = $('#silence');
+    sl.value = Settings.get().vad.silenceMs;
+    $('#silence-val').textContent = (sl.value / 1000).toFixed(1) + '秒';
+    sl.oninput = () => {
+      $('#silence-val').textContent = (sl.value / 1000).toFixed(1) + '秒';
+      Settings.save({ vad: Object.assign({}, Settings.get().vad, { silenceMs: Number(sl.value) }) });
+    };
+    $('#tts-incoming').onchange = e => Settings.save({ ttsIncoming: e.target.checked });
+    $('#btn-share').onclick = openShare;
+    $('#btn-manage').onclick = openManage;
+    $('#btn-archives').onclick = openArchives;
+
+    // ON AIR
+    $('#btn-onair').onclick = () => run(async () => {
+      const r = await Gas.call('setOnAir', { roomId: state.room.roomId, onAir: !state.room.onAir });
+      state.room.onAir = r.onAir; renderRoomHeader();
+      if (r.onAir && state.room.visibility === 'private') toast('ON AIR中ですが「非公開」のため、まだ誰にも見えません。👥 公開設定で限定公開にしてください');
+      else toast(r.onAir ? 'ON AIRを開始しました' : 'ON AIRを終了しました', 'ok');
+    });
+
+    // 録音アーカイブ
+    $('#btn-record').onclick = async () => {
+      if (!Recorder.active) {
+        try {
+          await Recorder.start();
+          $('#btn-record').textContent = '⏹ 録音停止して保存'; $('#btn-record').classList.add('on');
+          const t0 = Date.now(); $('#rec-time').hidden = false;
+          state.recTimer = setInterval(() => {
+            const s = Math.floor((Date.now() - t0) / 1000);
+            $('#rec-time').textContent = `⏺ ${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+          }, 500);
+          if (!state.mic.running) toast('録音中です。マイクをONにすると声も録音されます');
+        } catch (e) { toast('録音を開始できません：' + e.message, 'err'); }
+        return;
+      }
+      clearInterval(state.recTimer); $('#rec-time').hidden = true;
+      $('#btn-record').textContent = '⏺ 録音してアーカイブ'; $('#btn-record').classList.remove('on');
+      const rec = await Recorder.stop();
+      if (!rec || !rec.blob.size) return toast('録音データがありません', 'err');
+      if (rec.blob.size > 45 * 1024 * 1024) return toast('録音が大きすぎます（約45MBまで）。短く区切って録音してください', 'err');
+      const title = prompt('アーカイブのタイトル', `${state.room.title} ${new Date().toLocaleDateString('ja-JP')}`);
+      if (title === null) return toast('保存を中止しました');
+      await run(async () => {
+        const transcript = transcriptText();
+        let summary = '';
+        if (Settings.hasKey() && transcript) { try { summary = await Gemini.summarize(transcript.slice(-20000), myLang()); } catch (e) {} }
+        const base64 = await blobToB64(rec.blob);
+        await Gas.call('uploadArchive', { roomId: state.room.roomId, title, base64, mimeType: rec.mimeType, durationSec: rec.durationSec, transcript, summary });
+        toast('Google Driveにアーカイブを保存しました（公開範囲は番組の設定に従います）', 'ok');
+      }, 'Google Driveへ保存中…');
+    };
+
+    // AIナレーション
+    $$('[data-narr]').forEach(b => b.onclick = () => narrate(b.dataset.narr));
+
+    // Gemini Live
+    $('#btn-live').onclick = toggleLive;
+  }
+
+  async function narrate(kind) {
+    if (!Settings.hasKey()) return toast('サーバーにGemini APIキーが未登録のためナレーションを作れません', 'err');
+    await run(async () => {
+      const cs = [...new Set(state.lines.map(l => l.country).concat([state.user.country]).filter(Boolean))].map(cname).join('、');
+      const text = await Gemini.radioScript(kind, { title: state.room.title, lang: myLang(), countries: cs, transcript: transcriptText().slice(-12000) });
+      if (!text) throw new Error('ナレーションを生成できませんでした');
+      const others = state.room.langs.filter(l => l !== myLang());
+      let translations = {};
+      if (others.length) { try { translations = await Gemini.translateText(text, myLang(), others); } catch (e) {} }
+      const res = await Gas.call('postLine', { roomId: state.room.roomId, srcLang: myLang(), srcText: text, translations, kind: 'narration' });
+      state.seen.add(res.line.lineId);
+      addLine(res.line);
+      speakLine(res.line, true);
+    }, 'ナレーション台本を作成中…');
+  }
+
+  async function toggleLive() {
+    if (state.live) {
+      state.live.close(); state.live = null; state.mic.liveSink = null;
+      $('#btn-live').textContent = '接続'; toast('Gemini Liveを切断しました');
+      state.mic.onState(state.mic.state, {}); return;
+    }
+    if (!Settings.hasKey()) return toast('サーバーにGemini APIキーが未登録のためLiveに接続できません', 'err');
+    const preset = $('#live-preset').value;
+    const target = $('#live-target').value;
+    const ml = myLang();
+    const s = Settings.get();
+    const L = l => C.LANGS[l] || l;
+    const opts = {
+      voice: s.ttsVoice,
+      silenceMs: s.vad.silenceMs,
+      onStatus: msg => toast(msg),
+      onTurn: (inp, out) => postLiveTurn(preset, inp, out, target)
+    };
+    if (preset === 'translate') {
+      opts.model = s.models.liveTranslate;
+      opts.translateTo = target;
+    } else if (preset === 'interpreter') {
+      opts.model = s.models.live;
+      opts.system = `あなたは${L(ml)}と${L(target)}の同時通訳者です。${L(ml)}が聞こえたら${L(target)}に、${L(target)}が聞こえたら${L(ml)}に訳した文だけを話してください。挨拶・返事・説明・「承知しました」「以下が翻訳です」などのメタ発言は一切禁止。訳文以外は何も言わないこと。`;
+    } else {
+      opts.model = s.models.live;
+      opts.system = `あなたはコミュニティラジオ「${state.room.title}」の明るい共同パーソナリティです。${L(ml)}で、1〜2文の短い自然な話し言葉で応答してください。演出指示・ト書き・前置きは話さないこと。`;
+    }
+    await run(async () => {
+      if (!state.mic.running) { await state.mic.start(); updateMicBtn(); }
+      const live = new LiveSession(opts);
+      await live.connect();
+      state.live = live;
+      state.mic.liveSink = pcm => live.sendPcm(pcm);
+      $('#btn-live').textContent = '切断';
+      state.mic.onState(state.mic.state, {});
+      toast(`${opts.model} に接続しました。話しかけてください`, 'ok');
+    }, 'Gemini Liveに接続中…');
+  }
+
+  async function postLiveTurn(preset, inp, out, target) {
+    if (!state.room) return;
+    try {
+      if (preset === 'cohost') {
+        if (inp) { const r = await Gas.call('postLine', { roomId: state.room.roomId, srcLang: myLang(), srcText: inp, translations: {}, kind: 'speech' }); state.seen.add(r.line.lineId); addLine(r.line); }
+        if (out) { const r = await Gas.call('postLine', { roomId: state.room.roomId, srcLang: myLang(), srcText: out, translations: {}, kind: 'ai' }); state.seen.add(r.line.lineId); addLine(r.line); }
+      } else {
+        if (!inp && !out) return;
+        const translations = {};
+        if (out) translations[target] = out;
+        const r = await Gas.call('postLine', { roomId: state.room.roomId, srcLang: myLang(), srcText: inp || out, translations, kind: 'speech' });
+        state.seen.add(r.line.lineId); addLine(r.line);
+      }
+      updateConnections();
+    } catch (e) { console.warn('live post', e); }
+  }
+
+  /* =========================================================
+   * 公開設定（限定公開メンバー管理）
+   * ========================================================= */
+  async function openManage() {
+    const r = state.room;
+    $('#edit-title').value = r.title;
+    $('#edit-desc').value = r.description || '';
+    langChecks($('#edit-langs'), r.langs);
+    renderVis();
+    $('#member-results').innerHTML = ''; $('#member-q').value = '';
+    openDlg('#dlg-manage');
+    loadMembers();
+  }
+  function renderVis() {
+    const on = state.room.visibility === 'limited';
+    $('#btn-vis-toggle').setAttribute('aria-pressed', on);
+    $('#vis-text').textContent = on ? '限定公開' : '非公開';
+    renderRoomHeader();
+  }
+  async function loadMembers() {
+    try { const r = await Gas.call('listMembers', { roomId: state.room.roomId }); renderMembers(r.members); }
+    catch (e) { handleErr(e); }
+  }
+  function renderMembers(list) {
+    const box = $('#member-list');
+    if (!list.length) { box.innerHTML = '<div class="empty">まだ許可メンバーがいません。上で検索して追加してください。</div>'; return; }
+    box.innerHTML = list.map(m => `
+      <div class="list-item">
+        <span>${flag(m.country)}</span>
+        <div class="grow"><b>${esc(m.nickname)}</b><div class="sub2">${m.enabled ? '視聴・参加できます' : '一時停止中'}</div></div>
+        <button class="toggle sm" data-tg="${esc(m.userId)}" aria-pressed="${m.enabled}" title="公開/非公開"><span></span></button>
+        <button class="btn sm ghost" data-rm="${esc(m.userId)}" title="削除">🗑</button>
+      </div>`).join('');
+    $$('[data-tg]', box).forEach(b => b.onclick = async () => {
+      try { const r = await Gas.call('toggleMember', { roomId: state.room.roomId, userId: b.dataset.tg, enabled: b.getAttribute('aria-pressed') !== 'true' }); renderMembers(r.members); }
+      catch (e) { handleErr(e); }
+    });
+    $$('[data-rm]', box).forEach(b => b.onclick = async () => {
+      if (!confirm('このメンバーを許可リストから削除しますか？')) return;
+      try { const r = await Gas.call('removeMember', { roomId: state.room.roomId, userId: b.dataset.rm }); renderMembers(r.members); }
+      catch (e) { handleErr(e); }
+    });
+  }
+  function bindManage() {
+    $('#btn-vis-toggle').onclick = async () => {
+      const next = state.room.visibility === 'limited' ? 'private' : 'limited';
+      try {
+        const r = await Gas.call('setVisibility', { roomId: state.room.roomId, visibility: next });
+        state.room.visibility = r.visibility; renderVis();
+        toast(r.visibility === 'limited' ? '限定公開にしました（許可メンバーだけが見られます）' : '非公開にしました（自分だけ）', 'ok');
+      } catch (e) { handleErr(e); }
+    };
+    const search = async () => {
+      const q = $('#member-q').value.trim();
+      if (q.length < 2) return toast('2文字以上で検索してください');
+      try {
+        const r = await Gas.call('searchUsers', { q });
+        const box = $('#member-results');
+        box.innerHTML = r.users.length ? r.users.map(u => `
+          <div class="list-item"><span>${flag(u.country)}</span>
+            <div class="grow"><b>${esc(u.nickname)}</b><div class="sub2">${esc(u.emailMasked)}</div></div>
+            <button class="btn sm primary" data-add="${esc(u.userId)}">＋追加</button></div>`).join('')
+          : '<div class="empty">見つかりませんでした（相手が会員登録済みか確認してください）</div>';
+        $$('[data-add]', box).forEach(b => b.onclick = async () => {
+          try { const r2 = await Gas.call('addMember', { roomId: state.room.roomId, userId: b.dataset.add }); renderMembers(r2.members); b.closest('.list-item').remove(); toast('追加しました', 'ok'); }
+          catch (e) { handleErr(e); }
+        });
+      } catch (e) { handleErr(e); }
+    };
+    $('#btn-member-search').onclick = search;
+    $('#member-q').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); search(); } });
+    $('#btn-room-save').onclick = () => run(async () => {
+      const langs = checkedLangs($('#edit-langs'));
+      if (!langs.length) throw new Error('言語を1つ以上選んでください');
+      const r = await Gas.call('updateRoom', { roomId: state.room.roomId, title: $('#edit-title').value, description: $('#edit-desc').value, langs });
+      Object.assign(state.room, r.room); renderRoomHeader(); toast('保存しました', 'ok');
+    });
+    $('#btn-room-delete').onclick = () => {
+      if (!confirm('この番組を削除しますか？（字幕ログ・アーカイブ一覧から見えなくなります）')) return;
+      run(async () => {
+        await Gas.call('deleteRoom', { roomId: state.room.roomId });
+        closeDlg('#dlg-manage'); leaveRoom(); enterHome(); toast('削除しました', 'ok');
+      });
+    };
+    $('#btn-share2').onclick = openShare;
+  }
+
+  /* =========================================================
+   * 共有（LINE / Web Share / コピー）
+   * ========================================================= */
+  function roomUrl() {
+    const base = (C.PUBLIC_URL || (location.origin + location.pathname)).replace(/index\.html$/, '');
+    return base + '?room=' + encodeURIComponent(state.room.roomId);
+  }
+  function openShare() {
+    const r = state.room;
+    const url = roomUrl();
+    $('#share-text').value = `📻「${r.title}」を配信中です！\n世界の人との会話を、翻訳字幕つきで聞けます。\n▼視聴はこちら（ログインが必要です）\n${url}`;
+    $('#share-warn').textContent = r.visibility === 'limited'
+      ? '✅ 限定公開中：許可メンバーに追加された人だけが開けます。'
+      : '⚠ 現在「非公開」です。送った相手が見られるよう、👥 公開設定で「限定公開」にしてメンバーを追加してください。';
+    updateLineLink();
+    $('#share-native').hidden = !navigator.share;
+    openDlg('#dlg-share');
+  }
+  function updateLineLink() { $('#share-line').href = 'https://line.me/R/msg/text/?' + encodeURIComponent($('#share-text').value); }
+  function bindShare() {
+    $('#share-text').addEventListener('input', updateLineLink);
+    $('#share-native').onclick = async () => {
+      try { await navigator.share({ title: state.room.title, text: $('#share-text').value }); } catch (e) {}
+    };
+    $('#share-copy').onclick = async () => {
+      try { await navigator.clipboard.writeText(roomUrl()); toast('リンクをコピーしました', 'ok'); }
+      catch (e) { prompt('このリンクをコピーしてください', roomUrl()); }
+    };
+  }
+
+  /* =========================================================
+   * アーカイブ
+   * ========================================================= */
+  async function openArchives() {
+    openDlg('#dlg-archives');
+    $('#archive-player').hidden = true; $('#archive-transcript').hidden = true;
+    const box = $('#archive-list');
+    box.innerHTML = '<div class="empty">読み込み中…</div>';
+    try {
+      const r = await Gas.call('listArchives', { roomId: state.room.roomId });
+      if (!r.archives.length) { box.innerHTML = '<div class="empty">アーカイブはまだありません。</div>'; return; }
+      box.innerHTML = r.archives.map(a => `
+        <div class="list-item">
+          <div class="grow"><b>${esc(a.title)}</b>
+            <div class="sub2">${new Date(a.createdAt).toLocaleString('ja-JP')} · ${Math.floor(a.durationSec / 60)}分${a.durationSec % 60}秒 · ${(a.sizeBytes / 1048576).toFixed(1)}MB</div>
+            ${a.summary ? `<div class="sub2">📝 ${esc(a.summary)}</div>` : ''}
+          </div>
+          <button class="btn sm primary" data-play="${esc(a.archiveId)}">▶ 再生</button>
+          ${state.room.isOwner ? `<button class="btn sm ghost" data-del="${esc(a.archiveId)}">🗑</button>` : ''}
+        </div>`).join('');
+      $$('[data-play]', box).forEach(b => b.onclick = () => run(async () => {
+        const d = await Gas.call('getArchiveAudio', { archiveId: b.dataset.play });
+        const blob = new Blob([b64ToBytes(d.base64)], { type: d.mimeType });
+        const p = $('#archive-player');
+        if (p.src) URL.revokeObjectURL(p.src);
+        p.src = URL.createObjectURL(blob); p.hidden = false; p.play().catch(() => {});
+        $('#archive-transcript').textContent = d.transcript || ''; $('#archive-transcript').hidden = !d.transcript;
+      }, 'Driveから読み込み中…'));
+      $$('[data-del]', box).forEach(b => b.onclick = () => {
+        if (!confirm('このアーカイブを削除しますか？（Driveのゴミ箱へ移動）')) return;
+        run(async () => { await Gas.call('deleteArchive', { archiveId: b.dataset.del }); openArchives(); });
+      });
+    } catch (e) { box.innerHTML = ''; handleErr(e); }
+  }
+
+  /* =========================================================
+   * 設定
+   * ========================================================= */
+  function fillSettings() {
+    const s = Settings.get(), f = $('#form-settings').elements;
+    f.gasUrl.value = s.gasUrl;
+    renderServerKeys();
+    $$('input[name=modelMode]').forEach(r => r.checked = r.value === s.modelMode);
+    f.thinkingLevel.value = s.thinkingLevel;
+    f.ttsVoice.value = s.ttsVoice; f.narratorVoice.value = s.narratorVoice;
+    f.threshold.value = s.vad.threshold;
+    f.suppressMic.checked = s.suppressMic !== false;
+    ['hydrogen', 'neon', 'carbon', 'fallback', 'live', 'liveTranslate', 'tts'].forEach(k => f['m_' + k].value = s.models[k] || '');
+  }
+  function bindSettings() {
+    $('#btn-settings').onclick = async () => {
+      fillSettings(); openDlg('#dlg-settings');
+      if (Settings.get().gasUrl) { try { await Gas.call('ping'); renderServerKeys(); updateChips(); } catch (e) {} }
+    };
+    $('#btn-save-settings').onclick = () => {
+      const f = $('#form-settings').elements, s = Settings.get();
+      const models = {};
+      ['hydrogen', 'neon', 'carbon', 'fallback', 'live', 'liveTranslate', 'tts'].forEach(k => models[k] = f['m_' + k].value.trim() || C.MODELS[k]);
+      const gasChanged = f.gasUrl.value.trim() !== s.gasUrl;
+      Settings.save({
+        gasUrl: f.gasUrl.value.trim(),
+        modelMode: ($('input[name=modelMode]:checked') || {}).value || 'auto',
+        thinkingLevel: f.thinkingLevel.value,
+        ttsVoice: f.ttsVoice.value, narratorVoice: f.narratorVoice.value,
+        suppressMic: f.suppressMic.checked,
+        vad: Object.assign({}, s.vad, { threshold: Number(f.threshold.value) }),
+        models
+      });
+      Player.suppressMic = f.suppressMic.checked;
+      $('#key-warning').hidden = Settings.hasKey();
+      updateChips();
+      closeDlg('#dlg-settings');
+      toast('設定を保存しました', 'ok');
+      if (gasChanged) { Gas.setToken(''); location.reload(); }
+    };
+    $('#btn-test-gas').onclick = async () => {
+      const url = $('#form-settings').elements.gasUrl.value.trim();
+      $('#gas-test-result').textContent = '確認中…';
+      try {
+        const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'ping' }) });
+        const j = await r.json();
+        if (j.ok) { Settings.serverKeys = j.geminiKeys || 0; renderServerKeys(); updateChips(); }
+        $('#gas-test-result').textContent = j.ok ? `✅ 接続OK（サーバー v${j.version}・APIキー${j.geminiKeys || 0}本）` : '❌ ' + j.error;
+      } catch (e) { $('#gas-test-result').textContent = '❌ 接続できません（URL・デプロイ設定「全員」を確認）'; }
+    };
+    Player.suppressMic = Settings.get().suppressMic !== false;
+  }
+
+  function renderServerKeys() {
+    const n = Settings.serverKeys;
+    $('#server-keys').textContent = n ? `🔑 サーバーに ${n} 本登録済み（第1〜第${n}優先）` : '⚠ サーバーにAPIキーが未登録です（スクリプトプロパティを設定してください）';
+  }
+
+  const MODEL_LABEL = { auto: '自動', hydrogen: '4 Hydrogen', neon: '4 Neon', carbon: '4 Carbon' };
+  function updateChips(used) {
+    const s = Settings.get();
+    const lv = s.thinkingLevel === 'auto' ? '' : '/' + s.thinkingLevel;
+    $('#chip-model').textContent = '🧠 ' + (s.modelMode === 'auto' ? '自動' + (used ? '→' + MODEL_LABEL[used] : '') : MODEL_LABEL[s.modelMode]) + lv;
+    const n = Gemini.keys().length;
+    const k = $('#chip-key');
+    k.textContent = n ? `🔑 第${(state.keyIdx || 0) + 1}/${n}` : '🔑 未設定';
+    k.classList.toggle('warn', !n || (state.keyIdx || 0) > 0);
+  }
+  window.addEventListener('model-used', e => updateChips(e.detail.label));
+  window.addEventListener('apikey-used', e => { state.keyIdx = e.detail.index; updateChips(); });
+  window.addEventListener('apikey-fallback', e => toast(`第${e.detail.from + 1}優先キーが利用できないため（${e.detail.status}）次のキーに切り替えます`));
+
+  /* =========================================================
+   * ガイド・規約・ダイアログ共通
+   * ========================================================= */
+  function bindDialogs() {
+    $$('[data-close]').forEach(b => b.addEventListener('click', e => { e.preventDefault(); b.closest('dialog').close(); }));
+    $$('dialog').forEach(d => d.addEventListener('click', e => { if (e.target === d) d.close(); }));
+    $('#btn-guide').onclick = () => openDlg('#dlg-guide');
+    $$('[data-guide]').forEach(t => t.onclick = () => {
+      $$('[data-guide]').forEach(x => x.classList.toggle('active', x === t));
+      $$('.guide-pane').forEach(p => p.hidden = p.id !== t.dataset.guide);
+    });
+    $('#guide-noshow').checked = !!localStorage.getItem('stradio_guide_noshow');
+    $('#guide-noshow').onchange = e => e.target.checked ? localStorage.setItem('stradio_guide_noshow', '1') : localStorage.removeItem('stradio_guide_noshow');
+    $('#link-terms').onclick = () => openDlg('#dlg-terms');
+    $('#link-terms-footer').onclick = () => openDlg('#dlg-terms');
+  }
+
+  function bindAll() {
+    bindAuth(); bindHome(); bindStudio(); bindManage(); bindShare(); bindSettings(); bindDialogs();
+    // 未ログインで ?room= を開いた場合はログイン後に開く
+    const rp = new URLSearchParams(location.search).get('room');
+    if (rp) sessionStorage.setItem('stradio_pending_room', rp);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && state.room) poll(false); });
+  }
+
+  document.addEventListener('DOMContentLoaded', boot);
+})();

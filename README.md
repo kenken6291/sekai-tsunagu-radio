@@ -1,0 +1,205 @@
+# 🌏📻 せかいつなぐラジオ v1.0.0
+
+Gemini 4 / Gemini 4 Live / Gemini 4 Live Translate を使って世界の人とリアルタイム翻訳で話し、その様子を **家族・友人限定のコミュニティラジオ** として配信・アーカイブできるWebアプリです。
+
+- フロント：GitHub Pages（HTML/CSS/Vanilla JS、ビルド不要）
+- バックエンド：Google Apps Script + Googleスプレッドシート（会員・公開権限・字幕ログ・仮パスワードメール）
+- ストレージ：Google Drive（録音アーカイブ・Google Earth Studio 背景動画）
+- AI：Gemini 4（Hydrogen / Neon / Carbon）、Gemini 4 Live、Gemini 4 Live Translate、Gemini TTS
+
+---
+
+## 1. システム全体アーキテクチャ
+
+```
+┌──────────────────────── ブラウザ（スマホ / PC） ────────────────────────┐
+│  GitHub Pages: index.html / style.css / config.js / js/*.js              │
+│                                                                          │
+│  [マイク] → AudioWorklet → VAD（無音2秒待ち・プリロール・最大30秒）      │
+│        │                         │                                       │
+│        │(チャンク方式)            │(Liveモード)                          │
+│        ▼                         ▼                                       │
+│  WAV(16kHz)・台本・TTS本文    ① GASに一時トークンを要求                  │
+│        │ → GAS action:gemini     ② PCM16k ──WebSocket(access_token)──▶   │
+│        │                            Gemini 4 Live / Live Translate        │
+│  ※ブラウザにAPIキーは一切置かない ※メタ発言除去 sanitizeSpeech() を通過 │
+│  背景：Earth Studio動画(<video>) → Driveプレビュー → Canvas地球儀        │
+│  録音：MediaRecorder（マイク＋TTSミックス）                              │
+└───────────────┬──────────────────────────────────────────────────────────┘
+                │ fetch POST (Content-Type: text/plain → CORSプリフライト無し)
+                ▼
+┌────────────── Google Apps Script（ウェブアプリ /exec） ──────────────────┐
+│ 認証：SHA-256×500 + salt + PEPPER / CacheServiceセッション(6h)           │
+│ Gemini中継：スクリプトプロパティ GEMINI_API_KEY_1〜3 で                  │
+│   generateContent を第1→第2→第3優先に自動フォールバック（429/5xx/401/403） │
+│   Live用エフェメラルトークン発行（1回限り・30分）／会員ごと回数制限       │
+│       仮パスワード発行 → MailApp送信 → mustChange で全API拒否           │
+│ 権限：番組は既定「非公開」/「限定公開」は許可メンバーのみ                │
+│ 字幕：postLine / getLines（2.5秒ポーリングで擬似リアルタイム配信）       │
+│ アーカイブ：base64 → Drive（ファイルは非公開、再生はGAS経由で権限確認）  │
+└───────┬─────────────────────────────┬────────────────────────────────────┘
+        ▼                             ▼
+  Googleスプレッドシート            Google Drive
+  Users / Rooms / RoomMembers      せかいつなぐラジオ_archives（録音・字幕txt）
+  Lines / Archives / Assets        せかいつなぐラジオ_earth_assets（Earth Studio動画）
+  AccessLog
+```
+
+### 翻訳の2方式
+| 方式 | 使うモデル | 特徴 |
+|---|---|---|
+| チャンク方式（標準） | Gemini 4 Hydrogen/Neon/Carbon | 話し終わり（間2秒）で区切って翻訳。全言語の字幕を同時生成。GAS経由で3キーのフォールバック |
+| Live Translate | `gemini-4-live-translate` | 声→相手言語の音声を約2秒以内で返す。自分の訳音声を再翻訳しないエコー対策入り |
+| Live 通訳 / 共同パーソナリティ | `gemini-4-live` | 双方向の音声対話。間の許容は `silenceDurationMs` に反映 |
+
+### モデル自動選択（自動モード）
+- 通常の会話 → **4 Hydrogen**（思考 Low）
+- 長文・慣用句・ニュアンス・要約・台本 → **4 Neon**（思考 Medium）
+- コード・構成案・複雑な論理 → **4 Carbon**（思考 High）
+- モデルが404の場合 → 予備モデル（`gemini-3.8-flash`）で再試行
+
+---
+
+## 2. ファイル構成
+
+```
+sekai-tsunagu-radio/
+├── index.html      画面（認証・ホーム・スタジオ・各モーダル・ガイド）
+├── style.css       デザイン
+├── config.js       既定設定（GAS URL・モデルID・VAD・国/言語）※APIキーは書かない
+├── js/
+│   ├── api.js      設定ストア / GAS通信 / Gemini（フォールバック・モデル選択・TTS・メタ発言除去）
+│   ├── audio.js    VAD付きマイク / WAV化 / TTS再生 / 録音 / Gemini Live(WebSocket)
+│   ├── globe.js    背景（Earth Studio動画・Driveプレビュー・Canvas地球儀）
+│   └── app.js      画面制御
+└── gas/
+    └── Code.gs     バックエンド一式
+```
+
+---
+
+## 3. スプレッドシートのシート構成（setup() で自動作成）
+
+| シート | カラム |
+|---|---|
+| **Users** | userId, email, nickname, passHash, salt, mustChange, country, lang, createdAt, updatedAt, failCount, lockedUntil, status, agreedAt |
+| **Rooms** | roomId, ownerId, title, description, visibility(`private`/`limited`), langs(例 `ja,en`), country, createdAt, updatedAt, status, onAir |
+| **RoomMembers** | roomId, userId, nickname, enabled(TRUE/FALSE), addedAt |
+| **Lines** | lineId, roomId, userId, nickname, country, srcLang, srcText, translationsJson, kind(speech/narration/ai), createdAt(ms) |
+| **Archives** | archiveId, roomId, ownerId, title, fileId, mimeType, sizeBytes, durationSec, transcriptFileId, summary, createdAt |
+| **Assets** | key, label, driveFileId, videoUrl, note |
+| **AccessLog** | ts, action, userId, detail |
+
+スクリプトプロパティ
+| キー | 内容 |
+|---|---|
+| `PEPPER` / `DRIVE_FOLDER_ID` / `ASSET_FOLDER_ID` | setup() で自動作成 |
+| `GEMINI_API_KEY_1` | Gemini APIキー 第1優先（**手動で登録**） |
+| `GEMINI_API_KEY_2` | 第2優先（任意） |
+| `GEMINI_API_KEY_3` | 第3優先（任意） |
+
+---
+
+## 4. Google Drive / Google Earth Studio 連携手順
+
+### 4-1. Earth Studio で背景動画を作る
+1. https://earth.google.com/studio/ を開き「空のプロジェクト」→ 1280×720、30fps、15〜30秒程度。
+2. 例：地球全体をゆっくり回転 → 日本 → アメリカへ移動するカメラキーフレームを作成。
+3. 「レンダリング」→ JPEG連番で書き出し → 動画化（例：ffmpeg）
+   ```
+   ffmpeg -framerate 30 -i footage_%03d.jpeg -c:v libx264 -crf 28 -pix_fmt yuv420p -an -movflags +faststart JP-US.mp4
+   ```
+   ※ **10MB程度まで**に収めると読み込みが安定します（音声は不要なので `-an`）。
+   ※ Earth Studio の利用規約に従い、映像内の Google 帰属表示は消さないでください。
+
+### 4-2. 置き場所（どちらか）
+**A. Google Drive（推奨・コード変更不要）**
+1. setup() で作られた `せかいつなぐラジオ_earth_assets` フォルダに mp4 をアップロード。
+2. ファイルを右クリック →「共有」→ 一般的なアクセスを **「リンクを知っている全員（閲覧者）」**。
+   ※ 背景動画だけ公開します。録音アーカイブは公開しないでください。
+3. 共有リンク `https://drive.google.com/file/d/【ここがファイルID】/view` のIDをコピー。
+
+**B. GitHub Pages（最も安定）**
+1. リポジトリに `assets/videos/JP-US.mp4` として置く。
+2. URL は `https://kenken6291.github.io/sekai-tsunagu-radio/assets/videos/JP-US.mp4`。
+
+### 4-3. Assets シートに登録
+| key | label | driveFileId | videoUrl |
+|---|---|---|---|
+| default | 世界一周 | 1AbC...（DriveのID） | |
+| JP-US | 東京→ニューヨーク | 1XyZ... | |
+| US | アメリカ空撮 | | https://kenken6291.github.io/.../US.mp4 |
+
+選ばれる順番：`自分の国-相手の国` → `相手の国` → `default`。
+動画が読めない時は Drive プレビュー → それも無い時は Canvas の3D地球儀に自動で切り替わります。
+
+---
+
+## 5. 初期セットアップ & GitHub デプロイ手順
+
+### 5-1. GAS（バックエンド）
+1. Googleスプレッドシートを新規作成（名前例：せかいつなぐラジオDB）。
+2. 拡張機能 → Apps Script → `Code.gs` の中身を全部置き換えて保存。
+3. 関数 `setup` を選んで ▶実行 → 権限を承認（スプレッドシート・Drive・メール）。
+4. 関数 `testMail` を実行 → 自分にメールが届けばOK。
+5. **Gemini APIキーを登録**：左メニュー ⚙「プロジェクトの設定」→ 一番下「スクリプト プロパティ」→「スクリプト プロパティを追加」
+   - `GEMINI_API_KEY_1` = 第1優先のキー
+   - `GEMINI_API_KEY_2` = 第2優先のキー（任意）
+   - `GEMINI_API_KEY_3` = 第3優先のキー（任意）
+   → 「スクリプト プロパティを保存」。（`setGeminiKeys()` にキーを書いて実行する方法もあり。その場合は実行後に必ずキーを消して保存）
+   ※ 外部へのURL取得権限（UrlFetchApp）の承認が求められたら許可してください。
+6. 右上「デプロイ」→「新しいデプロイ」→ 種類：**ウェブアプリ**
+   - 実行するユーザー：**自分**
+   - アクセスできるユーザー：**全員**
+7. 表示された `https://script.google.com/macros/s/…/exec` をコピー。
+
+> 💡 スクリプトプロパティのキー変更だけなら再デプロイは不要です（即時反映）。
+> ⚠ **Code.gs を修正したら**「デプロイ → デプロイを管理 → ✏編集 → バージョン：**新バージョン** → デプロイ」をしないと反映されません（URLは変わりません）。
+
+### 5-2. GitHub Pages（フロント）
+1. GitHub で新規リポジトリ `sekai-tsunagu-radio`（Public）を作成。
+2. このフォルダの中身（`gas/` は入れても入れなくてもOK）をアップロード。
+   ```
+   git init && git add . && git commit -m "せかいつなぐラジオ v1.0.0"
+   git branch -M main
+   git remote add origin https://github.com/kenken6291/sekai-tsunagu-radio.git
+   git push -u origin main
+   ```
+3. Settings → Pages → Source：`Deploy from a branch` / Branch：`main` `/(root)` → Save。
+4. 数分後 `https://kenken6291.github.io/sekai-tsunagu-radio/` で公開。
+5. `config.js` の `GAS_URL`（と必要なら `PUBLIC_URL`）に 5-1 のURLを書いてコミット
+   — または画面右上 ⚙ 設定 に入力（端末ごとに保存）。
+
+### 5-3. Gemini APIキーとモデルID
+1. https://aistudio.google.com/apikey でキーを作成（別プロジェクトで最大3本作ると、429時の自動切替が有効に働きます）。
+2. 5-1 の手順5でスクリプトプロパティに登録。アプリの ⚙ 設定 に「サーバーに◯本登録済み」と出ればOK。
+3. AI Studio のモデル一覧でIDを確認し、違っていれば ⚙ 設定 → 詳細 で変更：
+   - `gemini-4-hydrogen` / `gemini-4-neon` / `gemini-4-carbon`
+   - `gemini-4-live` / `gemini-4-live-translate`（2026/12/2発表、プレビュー）
+   - TTS：`gemini-3.1-flash-tts-preview`
+
+> 🔒 キーはブラウザ・GitHubに一切出ません。Live API はGASが発行する**エフェメラルトークン**（1回限り・30分で失効）で接続します。
+> ログイン会員なら誰でもあなたのキーでAIを使える構成なので、`GEMINI_RATE_PER_10MIN`（既定300回/10分/人）で使いすぎを防いでいます。AI Studio 側で予算アラートも設定しておくと安心です。
+
+### 5-4. 動作確認チェックリスト
+- [ ] 新規登録：同意4つにチェックするまでボタンが押せない
+- [ ] 仮パスワードのメールが届く → ログイン → パスワード変更画面に強制遷移
+- [ ] 「パスワードを忘れた場合」で再発行 → 再び変更画面
+- [ ] 番組作成直後は「🔒 非公開」
+- [ ] 家族アカウントを許可メンバーに追加 → 限定公開 → 家族側の「招待されている番組」に表示
+- [ ] メンバーのトグルOFFで家族側からアクセス不可
+- [ ] LINEで送る → リンクから開く → ログイン後にその番組が開く
+- [ ] マイクON → 途中で1秒黙っても送信されず、2秒黙ると翻訳される
+- [ ] スクリプトプロパティの `GEMINI_API_KEY_1` にわざと無効な文字列 → 第2キーに自動切替のトースト・🔑チップが「第2」に
+- [ ] Gemini Live に接続できる（エフェメラルトークン経由）
+- [ ] AIナレーションの字幕・音声に「承知しました」「以下が〜」が入らない
+- [ ] 録音 → 停止 → Driveの archives フォルダに保存、アーカイブから再生
+
+---
+
+## 6. 仕様メモ
+- **途切れに強いVAD**：120ms以上の発声で開始、無音が「間の許容」（既定2.0秒・0.8〜5秒で調整）続いたら確定。400msのプリロールで頭切れ防止、30秒で自動分割。手動モード／今すぐ送信／取り消しのハイブリッド。翻訳中も次の発話を受け付けます。
+- **メタ発言対策**：①システムプロンプトで禁止 ②JSON出力で本文フィールドのみ採用 ③`sanitizeSpeech()` で「はい」「承知しました」「以下が翻訳です」「〜で読み上げてください」「Here is…:」・ト書き・話者ラベル・引用符を除去 ④TTSには指示文を付けず本文だけを渡す ⑤Live Translate は指示文自体が不要。
+- **公開範囲**：作成時は必ず `private`。サーバー側 `canView_()` で毎回チェックするため、URLを知っていても許可メンバー以外は視聴できません。
+- **APIキー管理**：スクリプトプロパティのみ。旧版で端末に保存したキーは起動時に自動消去。GAS経由になるため、翻訳1回あたり0.5〜1秒ほど遅延が増えます。
+- **制限**：GASの字幕配信は2.5秒間隔のポーリング（擬似リアルタイム）。アーカイブは1件約45MB（Opus 48kbpsで約2時間）まで。

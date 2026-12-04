@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>せかいつなぐラジオ</title>
+  <meta name="description" content="Geminiのリアルタイム翻訳で世界の人と話し、その様子をコミュニティラジオとして家族・友人に届けるWebアプリ">
+  <meta name="theme-color" content="#020617">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🌏</text></svg>">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- 背景（Google Earth Studio 動画 / Driveプレビュー / Canvas地球儀） -->
+  <div id="bg-layer" aria-hidden="true">
+    <canvas id="bg-globe"></canvas>
+    <video id="bg-video" muted loop playsinline autoplay hidden></video>
+    <iframe id="bg-frame" title="背景動画" hidden allow="autoplay"></iframe>
+    <div class="bg-shade"></div>
+  </div>
+
+  <header class="app-header">
+    <div class="brand">
+      <span class="logo">🌏📻</span>
+      <div>
+        <div class="brand-name">せかいつなぐラジオ</div>
+        <div class="brand-sub"><span id="app-version">v1.0.0</span> · <span id="bg-label">🌏 3D地球儀</span></div>
+      </div>
+    </div>
+    <div class="header-chips">
+      <span class="chip" id="chip-model" title="使用中のモデル">🧠 自動</span>
+      <span class="chip" id="chip-key" title="使用中のAPIキー">🔑 第1</span>
+    </div>
+    <nav class="header-nav">
+      <button class="icon-btn" id="btn-guide" title="使い方ガイド">📖<span>ガイド</span></button>
+      <button class="icon-btn" id="btn-settings" title="設定">⚙<span>設定</span></button>
+      <button class="icon-btn" id="btn-logout" title="ログアウト" hidden>🚪<span>退出</span></button>
+    </nav>
+  </header>
+
+  <main id="app">
+    <!-- ===== 認証 ===== -->
+    <section class="view card narrow" id="view-auth" hidden>
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-tab="login">ログイン</button>
+        <button class="tab" data-tab="register">新規会員登録</button>
+      </div>
+
+      <form id="form-login" class="tab-pane" autocomplete="on">
+        <label>メールアドレス<input type="email" name="email" required autocomplete="username"></label>
+        <label>パスワード（仮パスワード可）
+          <div class="pw-wrap"><input type="password" name="password" required autocomplete="current-password"></div>
+        </label>
+        <button class="btn primary block" type="submit">ログイン</button>
+        <button class="link" type="button" id="link-forgot">パスワードを忘れた場合</button>
+      </form>
+
+      <form id="form-forgot" class="tab-pane" hidden>
+        <p class="hint">登録したメールアドレスを入力すると、新しい仮パスワードをお送りします。ログイン後はもう一度パスワード変更が必要です。</p>
+        <label>メールアドレス<input type="email" name="email" required></label>
+        <button class="btn primary block" type="submit">仮パスワードを再発行</button>
+        <button class="link" type="button" id="link-back-login">ログインに戻る</button>
+      </form>
+
+      <form id="form-register" class="tab-pane" hidden>
+        <label>メールアドレス<input type="email" name="email" required></label>
+        <label>ニックネーム（他の会員に表示されます）<input type="text" name="nickname" maxlength="30" required></label>
+        <div class="row2">
+          <label>お住まいの国<select name="country" id="reg-country"></select></label>
+          <label>よく話す言語<select name="lang" id="reg-lang"></select></label>
+        </div>
+        <fieldset class="agree">
+          <legend>以下すべてに同意してください <button type="button" class="link" id="link-terms">（全文を読む）</button></legend>
+          <label class="check"><input type="checkbox" name="terms"> 利用規約・注意書きに同意します</label>
+          <label class="check"><input type="checkbox" name="disclaimer"> 免責事項（翻訳の誤訳・システム障害等）に同意します</label>
+          <label class="check"><input type="checkbox" name="selfResponsibility"> 自己責任の原則に同意します</label>
+          <label class="check"><input type="checkbox" name="partiesResolve"> ユーザー間のトラブルは当事者間で解決することに同意します</label>
+        </fieldset>
+        <button class="btn primary block" type="submit" id="btn-register" disabled>登録して仮パスワードを受け取る</button>
+        <p class="hint">登録すると、メールで仮パスワードが届きます。</p>
+      </form>
+    </section>
+
+    <!-- ===== 初回パスワード変更（強制） ===== -->
+    <section class="view card narrow" id="view-change" hidden>
+      <h2>🔐 パスワードの変更</h2>
+      <p class="hint">仮パスワードでログインしました。新しいパスワードに変更するまでサービスはご利用いただけません。</p>
+      <form id="form-change">
+        <label>現在の（仮）パスワード<div class="pw-wrap"><input type="password" name="currentPassword" required autocomplete="current-password"></div></label>
+        <label>新しいパスワード（8文字以上・英字と数字を含む）<div class="pw-wrap"><input type="password" name="newPassword" required minlength="8" autocomplete="new-password"></div></label>
+        <label>新しいパスワード（確認）<div class="pw-wrap"><input type="password" name="confirm" required minlength="8" autocomplete="new-password"></div></label>
+        <button class="btn primary block" type="submit">変更してはじめる</button>
+      </form>
+    </section>
+
+    <!-- ===== ホーム ===== -->
+    <section class="view" id="view-home" hidden>
+      <div class="card">
+        <div class="welcome">
+          <div>こんにちは、<b id="me-nick"></b> さん <span id="me-flag"></span></div>
+          <div class="row-inline">
+            <label class="mini">国<select id="me-country"></select></label>
+            <label class="mini">言語<select id="me-lang"></select></label>
+          </div>
+        </div>
+        <p class="hint" id="key-warning" hidden>⚠ サーバーにGemini APIキーが登録されていないため、翻訳・AI読み上げは使えません（字幕の視聴とブラウザ音声での読み上げは可能）。管理者はGASのスクリプトプロパティ GEMINI_API_KEY_1〜3 を設定してください。</p>
+      </div>
+
+      <div class="card">
+        <h2>📻 新しい番組（ルーム）をつくる</h2>
+        <form id="form-room">
+          <label>番組名<input name="title" maxlength="60" required placeholder="例：日曜の朝、世界とおしゃべり"></label>
+          <label>ひとこと説明<input name="description" maxlength="300" placeholder="例：アメリカの友人と英会話＆家族向け配信"></label>
+          <label>翻訳する言語（字幕に出す言語）</label>
+          <div class="lang-checks" id="room-langs"></div>
+          <button class="btn primary" type="submit">番組をつくる（はじめは非公開）</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <h2>🎙 わたしの番組</h2>
+        <div id="list-owned" class="room-list"></div>
+      </div>
+      <div class="card">
+        <h2>👪 招待されている番組</h2>
+        <div id="list-shared" class="room-list"></div>
+      </div>
+    </section>
+
+    <!-- ===== スタジオ（ルーム） ===== -->
+    <section class="view studio" id="view-room" hidden>
+      <div class="room-top card glass">
+        <button class="btn ghost" id="btn-back">← 戻る</button>
+        <div class="room-title">
+          <div id="room-title"></div>
+          <div class="room-meta">
+            <span class="badge" id="room-vis"></span>
+            <span class="badge onair" id="room-onair" hidden>● ON AIR</span>
+            <span class="badge" id="room-conn"></span>
+          </div>
+        </div>
+        <div class="room-actions">
+          <button class="btn" id="btn-share">📤 共有</button>
+          <button class="btn" id="btn-manage" hidden>👥 公開設定</button>
+          <button class="btn" id="btn-archives">🗂 アーカイブ</button>
+        </div>
+      </div>
+
+      <div class="subs glass" id="subs" aria-live="polite"></div>
+
+      <div class="dock card glass">
+        <div class="meter-row">
+          <div class="meter"><div id="meter-bar"></div></div>
+          <div id="vad-state" class="vad-state">マイクはオフです</div>
+        </div>
+
+        <div class="ctl-row">
+          <button class="btn primary big" id="btn-mic">🎙 マイクON</button>
+          <select id="mic-mode" title="区切り方">
+            <option value="auto">自動区切り（間を待つ）</option>
+            <option value="manual">手動（ボタンで送信）</option>
+          </select>
+          <button class="btn" id="btn-rec-start" hidden>▶ 話しはじめ</button>
+          <button class="btn accent" id="btn-send">📤 今すぐ送信</button>
+          <button class="btn ghost" id="btn-cancel">✖ 取り消し</button>
+        </div>
+
+        <div class="ctl-row small">
+          <label>わたしの言語 <select id="my-lang"></select></label>
+          <label>間の許容 <input type="range" id="silence" min="800" max="5000" step="100"> <b id="silence-val"></b></label>
+          <label class="check"><input type="checkbox" id="tts-incoming"> 届いた翻訳を読み上げる</label>
+        </div>
+
+        <div class="host-panel" id="host-panel" hidden>
+          <div class="ctl-row">
+            <button class="btn danger" id="btn-onair">🔴 ON AIR開始</button>
+            <button class="btn" id="btn-record">⏺ 録音してアーカイブ</button>
+            <span id="rec-time" class="rec-time" hidden></span>
+          </div>
+          <div class="ctl-row small">
+            <span>🎤 AIナレーション：</span>
+            <button class="btn sm" data-narr="opening">オープニング</button>
+            <button class="btn sm" data-narr="bridge">つなぎ</button>
+            <button class="btn sm" data-narr="summary">ふりかえり</button>
+            <button class="btn sm" data-narr="ending">エンディング</button>
+          </div>
+          <div class="ctl-row small">
+            <span>🤖 Gemini Live：</span>
+            <select id="live-preset">
+              <option value="translate">Gemini 4 Live Translate（わたしの声→相手言語の音声）</option>
+              <option value="interpreter">Gemini 4 Live 通訳（相手言語⇄わたしの言語）</option>
+              <option value="cohost">Gemini 4 Live AI共同パーソナリティと会話</option>
+            </select>
+            <select id="live-target"></select>
+            <button class="btn sm" id="btn-live">接続</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="app-footer">
+    <span>せかいつなぐラジオ <b id="footer-version">v1.0.0</b></span>
+    <button class="link" id="link-terms-footer">利用規約・免責事項</button>
+  </footer>
+
+  <!-- ===== モーダル：設定 ===== -->
+  <dialog id="dlg-settings" class="dlg">
+    <form method="dialog" class="dlg-body" id="form-settings">
+      <h2>⚙ 設定</h2>
+      <h3>サーバー</h3>
+      <label>GAS ウェブアプリURL<input name="gasUrl" placeholder="https://script.google.com/macros/s/.../exec"></label>
+      <button type="button" class="btn sm" id="btn-test-gas">接続テスト</button> <span id="gas-test-result" class="hint"></span>
+
+      <h3>Gemini APIキー</h3>
+      <div class="list-item"><div class="grow"><b id="server-keys">確認中…</b>
+        <div class="sub2">APIキーはサーバー（GASのスクリプトプロパティ <code>GEMINI_API_KEY_1〜3</code>）にだけ保存されます。この端末やGitHubには保存されません。第1優先が429・利用不可のときは自動で第2→第3優先へ切り替わります。</div></div></div>
+
+      <h3>モデル・思考レベル</h3>
+      <div class="model-grid" id="model-grid">
+        <label class="model-opt"><input type="radio" name="modelMode" value="auto"><b>自動モード</b><small>会話の内容・複雑さに合わせて自動選択</small></label>
+        <label class="model-opt"><input type="radio" name="modelMode" value="hydrogen"><b>4 Hydrogen</b><small>日常会話・暮らしのサポート／軽量高速</small></label>
+        <label class="model-opt"><input type="radio" name="modelMode" value="neon"><b>4 Neon <em>New</em></b><small>詳細な分析・深い文脈・ニュアンス翻訳</small></label>
+        <label class="model-opt"><input type="radio" name="modelMode" value="carbon"><b>4 Carbon</b><small>コード生成・複雑な論理・構成案</small></label>
+      </div>
+      <label>思考レベル（Thinking Level）
+        <select name="thinkingLevel">
+          <option value="auto">自動（翻訳=Low / 要約=Medium / 構成=High）</option>
+          <option value="low">Low（速い）</option>
+          <option value="medium">Medium</option>
+          <option value="high">High（深い）</option>
+        </select>
+      </label>
+
+      <h3>音声</h3>
+      <div class="row2">
+        <label>翻訳の声<select name="ttsVoice" class="voice-select"></select></label>
+        <label>ナレーターの声<select name="narratorVoice" class="voice-select"></select></label>
+      </div>
+      <label>音量しきい値（雑音が多い場所では上げる） <input type="range" name="threshold" min="0.005" max="0.08" step="0.001"></label>
+      <label class="check"><input type="checkbox" name="suppressMic"> 読み上げ中はマイクを一時停止（ハウリング防止・推奨）</label>
+
+      <details>
+        <summary>詳細：モデルID（Googleの更新で名前が変わったらここを変更）</summary>
+        <label>4 Hydrogen<input name="m_hydrogen"></label>
+        <label>4 Neon<input name="m_neon"></label>
+        <label>4 Carbon<input name="m_carbon"></label>
+        <label>予備モデル（404時）<input name="m_fallback"></label>
+        <label>Gemini 4 Live（対話）<input name="m_live"></label>
+        <label>Gemini 4 Live Translate（音声翻訳）<input name="m_liveTranslate"></label>
+        <label>TTS モデル<input name="m_tts"></label>
+      </details>
+
+      <div class="dlg-actions">
+        <button type="button" class="btn ghost" value="cancel" data-close>閉じる</button>
+        <button type="button" class="btn primary" id="btn-save-settings">保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ===== モーダル：公開設定（限定公開メンバー管理） ===== -->
+  <dialog id="dlg-manage" class="dlg">
+    <div class="dlg-body">
+      <h2>👥 公開設定</h2>
+      <div class="vis-switch">
+        <div>
+          <div class="vis-label">公開状態</div>
+          <div class="hint">非公開＝自分だけ ／ 限定公開＝下の「許可メンバー」だけが視聴・参加できます</div>
+        </div>
+        <button class="toggle" id="btn-vis-toggle" aria-pressed="false"><span></span></button>
+        <b id="vis-text">非公開</b>
+      </div>
+
+      <h3>許可メンバーを追加（登録済み会員から）</h3>
+      <div class="row-inline">
+        <input id="member-q" placeholder="ニックネーム or メールアドレス">
+        <button class="btn" id="btn-member-search">検索</button>
+      </div>
+      <div id="member-results" class="list"></div>
+
+      <h3>許可メンバー一覧</h3>
+      <div id="member-list" class="list"></div>
+
+      <h3>番組の編集</h3>
+      <label>番組名<input id="edit-title" maxlength="60"></label>
+      <label>説明<input id="edit-desc" maxlength="300"></label>
+      <div class="lang-checks" id="edit-langs"></div>
+
+      <div class="dlg-actions">
+        <button class="btn danger ghost" id="btn-room-delete">番組を削除</button>
+        <button class="btn" id="btn-share2">📤 共有</button>
+        <button class="btn primary" id="btn-room-save">保存</button>
+        <button class="btn ghost" data-close>閉じる</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ===== モーダル：共有 ===== -->
+  <dialog id="dlg-share" class="dlg">
+    <div class="dlg-body">
+      <h2>📤 番組を共有</h2>
+      <p class="hint" id="share-warn"></p>
+      <label>招待メッセージ<textarea id="share-text" rows="4"></textarea></label>
+      <div class="share-btns">
+        <a class="btn line" id="share-line" target="_blank" rel="noopener">LINEで送る</a>
+        <button class="btn" id="share-native">その他のアプリ</button>
+        <button class="btn" id="share-copy">リンクをコピー</button>
+      </div>
+      <div class="dlg-actions"><button class="btn ghost" data-close>閉じる</button></div>
+    </div>
+  </dialog>
+
+  <!-- ===== モーダル：アーカイブ ===== -->
+  <dialog id="dlg-archives" class="dlg">
+    <div class="dlg-body">
+      <h2>🗂 アーカイブ（Google Drive保存）</h2>
+      <div id="archive-list" class="list"></div>
+      <audio id="archive-player" controls hidden></audio>
+      <pre id="archive-transcript" class="transcript" hidden></pre>
+      <div class="dlg-actions"><button class="btn ghost" data-close>閉じる</button></div>
+    </div>
+  </dialog>
+
+  <!-- ===== モーダル：規約 ===== -->
+  <dialog id="dlg-terms" class="dlg">
+    <div class="dlg-body terms">
+      <h2>利用規約・注意書き</h2>
+      <ol>
+        <li>本サービスは個人が運営する無償のコミュニティサービスです。予告なく内容の変更・停止を行う場合があります。</li>
+        <li>他者への誹謗中傷、差別、わいせつ、勧誘・営業、個人情報のさらし、法令に反する発言・配信を禁止します。</li>
+        <li>配信内容・録音は、公開設定で許可したメンバーが視聴できます。公開範囲は各自の責任で設定してください（初期状態は「非公開」です）。</li>
+        <li>会話相手の声を録音・配信する場合は、事前に相手の同意を得てください。</li>
+      </ol>
+      <h2>免責事項</h2>
+      <ol>
+        <li>AI（Gemini）による文字起こし・翻訳・読み上げには誤り（誤訳・聞き間違い・不自然な表現）が含まれる場合があります。重要な内容は必ず当事者間で確認してください。</li>
+        <li>通信障害、サーバー・外部サービス（Google等）の障害、データの消失等により生じた損害について、運営者は一切の責任を負いません。</li>
+      </ol>
+      <h2>自己責任の原則</h2>
+      <p>本サービスの利用、および利用により得た情報の活用は、すべて利用者ご自身の判断と責任において行ってください。</p>
+      <h2>当事者間での問題解決</h2>
+      <p>ユーザー間で生じたトラブル（言動、金銭、約束事等）は、当事者間で解決するものとし、運営者は仲裁・補償を行いません。</p>
+      <div class="dlg-actions"><button class="btn primary" data-close>閉じる</button></div>
+    </div>
+  </dialog>
+
+  <!-- ===== モーダル：使い方ガイド ===== -->
+  <dialog id="dlg-guide" class="dlg">
+    <div class="dlg-body guide">
+      <h2>📖 使い方ガイド</h2>
+      <div class="tabs small">
+        <button class="tab active" data-guide="g1">① 登録〜ログイン</button>
+        <button class="tab" data-guide="g2">② マイクと会話のコツ</button>
+        <button class="tab" data-guide="g3">③ 家族・友人に限定公開＆LINE共有</button>
+      </div>
+      <div class="guide-pane" id="g1">
+        <ol class="steps">
+          <li><b>新規会員登録</b>タブで、メールアドレス・ニックネーム・国・言語を入力します。</li>
+          <li>4つの同意項目にすべてチェックすると、登録ボタンが押せるようになります。</li>
+          <li>届いたメールの<b>仮パスワード</b>でログインします（迷惑メールフォルダもご確認ください）。</li>
+          <li>最初に<b>パスワード変更画面</b>が出ます。8文字以上・英字と数字を含む新しいパスワードを決めてください。</li>
+          <li>パスワードを忘れたら、ログイン画面の「パスワードを忘れた場合」から再発行できます。</li>
+          <li>パスワード欄の 👁 ボタンで、入力した文字を表示／非表示にできます。</li>
+        </ol>
+      </div>
+      <div class="guide-pane" id="g2" hidden>
+        <ol class="steps">
+          <li>番組を開いて <b>🎙 マイクON</b> を押し、ブラウザの「マイクの使用を許可」を選びます。</li>
+          <li><b>自動区切り</b>：話し終わってから少し（標準2秒）待つと、自動で翻訳されます。考えながら話して間が空いても大丈夫。足りなければ「間の許容」を長くしてください。</li>
+          <li>画面に「間を待っています…」と出ている間は、続けて話せます。すぐ送りたいときは <b>📤 今すぐ送信</b>。</li>
+          <li><b>手動モード</b>：「▶ 話しはじめ」→ 話す →「📤 今すぐ送信」。周りがうるさいときにおすすめです。</li>
+          <li>コツ：スマホは口から20〜30cm、イヤホン使用でハウリング防止。ゆっくり・はっきり。</li>
+          <li>⚙ 設定でAIモデル（自動/4 Hydrogen/4 Neon/4 Carbon）と思考レベルを選べます。迷ったら「自動」でOK。</li>
+        </ol>
+      </div>
+      <div class="guide-pane" id="g3" hidden>
+        <ol class="steps">
+          <li>作った番組は、はじめは必ず<b>「非公開」</b>（自分だけ）です。</li>
+          <li>番組の <b>👥 公開設定</b> を開き、家族・友人のニックネーム（またはメールアドレス）で検索して<b>許可メンバー</b>に追加します。※相手にも先に会員登録してもらってください。</li>
+          <li>スイッチを<b>「限定公開」</b>にすると、許可メンバーだけが視聴・参加できます。一人ずつ ON/OFF したり、削除もできます。</li>
+          <li><b>📤 共有 → LINEで送る</b> を押すと、視聴リンク付きの招待メッセージをそのままLINEで送れます。</li>
+          <li>受け取った人はリンクを開いてログインするだけ。「届いた翻訳を読み上げる」をONにするとラジオのように聞けます。</li>
+          <li>⏺ 録音したアーカイブは、許可メンバーなら後からいつでも聞き直せます。</li>
+        </ol>
+      </div>
+      <div class="dlg-actions">
+        <label class="check"><input type="checkbox" id="guide-noshow"> 次回から自動で表示しない</label>
+        <button class="btn primary" data-close>はじめる</button>
+      </div>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+  <div id="loading" class="loading" hidden><div class="spinner"></div><div id="loading-text">処理中…</div></div>
+
+  <script src="config.js"></script>
+  <script src="js/api.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/globe.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
