@@ -1,0 +1,612 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>せかいつなぐラジオ BGV（OBS用の背景映像）</title>
+<!--
+  bgv.html — OBS で流す背景映像（BGV）v1.0.0
+  ・6つのシーン：レコード／焚き火／夕焼けの湖／雨の夜の窓／月夜の海／オーロラ
+  ・ブラウザの中でずっと動き続けるので、継ぎ目なし・ファイル容量ゼロ
+  ・OBS「ウィンドウキャプチャ」または「ブラウザ」ソースで使用
+  操作：数字キー 1〜6 でシーン切替／C 自動切替／T 文字の表示／F 全画面／H メニュー
+  URL例：bgv.html?scene=fire&title=みんなのラジオ&ui=0&cycle=300
+    scene = record | fire | lake | rain | ocean | aurora
+    title = 画面左上に出す番組名（省略で非表示）
+    clock = 1 で時計を表示
+    ui    = 0 でメニューを最初から隠す（マウスを動かすと出ます）
+    cycle = 秒数（指定すると、その間隔でシーンを順番に切り替え）
+-->
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-family: "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic", Meiryo, sans-serif; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #fade { position: fixed; inset: 0; background: #000; opacity: 0; pointer-events: none; transition: opacity 1.2s ease; }
+  #overlay { position: fixed; left: 3vw; top: 3vh; color: #fff; text-shadow: 0 2px 12px rgba(0,0,0,.7); pointer-events: none; }
+  #overlay .onair { display: inline-flex; align-items: center; gap: .5em; font-weight: 800; font-size: clamp(14px, 1.6vw, 24px); letter-spacing: .08em; background: rgba(220,38,38,.85); padding: .25em .8em; border-radius: 999px; }
+  #overlay .onair::before { content: ""; width: .6em; height: .6em; border-radius: 50%; background: #fff; animation: blink 1.6s infinite; }
+  #overlay .title { margin-top: .4em; font-size: clamp(22px, 3vw, 48px); font-weight: 800; }
+  #overlay .clock { margin-top: .2em; font-size: clamp(16px, 1.8vw, 28px); opacity: .85; font-variant-numeric: tabular-nums; }
+  @keyframes blink { 50% { opacity: .25; } }
+  #menu { position: fixed; left: 50%; bottom: 3vh; transform: translateX(-50%); display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; padding: 10px 12px; border-radius: 16px; background: rgba(15,23,42,.78); backdrop-filter: blur(8px); color: #fff; transition: opacity .4s; max-width: 94vw; }
+  #menu.hide { opacity: 0; pointer-events: none; }
+  #menu button { font: inherit; font-size: 14px; color: #fff; background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.2); border-radius: 10px; padding: 7px 12px; cursor: pointer; }
+  #menu button.on { background: linear-gradient(135deg, #38bdf8, #6366f1); border-color: transparent; }
+  #menu .sep { width: 1px; background: rgba(255,255,255,.2); margin: 0 4px; }
+  #menu .hint { width: 100%; text-align: center; font-size: 12px; opacity: .7; }
+  body.nocursor { cursor: none; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="fade"></div>
+<div id="overlay" hidden>
+  <div class="onair">ON AIR</div>
+  <div class="title" id="ov-title"></div>
+  <div class="clock" id="ov-clock" hidden></div>
+</div>
+<div id="menu">
+  <button data-s="record">💿 レコード</button>
+  <button data-s="fire">🔥 焚き火</button>
+  <button data-s="lake">🌅 夕焼けの湖</button>
+  <button data-s="rain">🌧 雨の夜の窓</button>
+  <button data-s="ocean">🌙 月夜の海</button>
+  <button data-s="aurora">🌌 オーロラ</button>
+  <span class="sep"></span>
+  <button id="b-cycle" title="5分ごとに順番に切り替え">🔁 自動切替</button>
+  <button id="b-text" title="ON AIR・番組名・時計">🅃 文字</button>
+  <button id="b-full" title="全画面（F）">⛶ 全画面</button>
+  <div class="hint">数字キー 1〜6：シーン ／ C：自動切替 ／ T：文字 ／ F：全画面 ／ H：このメニュー（マウスを止めると自動で消えます）</div>
+</div>
+<script>
+(() => {
+  'use strict';
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  let W = 0, H = 0, DPR = 1;
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 1.5);
+    W = Math.round(innerWidth * DPR); H = Math.round(innerHeight * DPR);
+    cv.width = W; cv.height = H;
+    if (cur && cur.resize) cur.resize();
+  }
+
+  /* ---------- 小道具 ---------- */
+  const rand = (a, b) => a + Math.random() * (b - a);
+  const TAU = Math.PI * 2;
+  // なめらかな1次元ノイズ（山並み・波など）
+  function makeNoise(seed) {
+    const p = []; let s = seed || 1;
+    for (let i = 0; i < 512; i++) { s = (s * 16807) % 2147483647; p.push(s / 2147483647); }
+    return x => {
+      const i = Math.floor(x), f = x - i, t = f * f * (3 - 2 * f);
+      return p[i & 511] * (1 - t) + p[(i + 1) & 511] * t;
+    };
+  }
+  function fbm(n, x, oct) { let v = 0, a = .5, f = 1; for (let i = 0; i < oct; i++) { v += a * n(x * f); a *= .5; f *= 2; } return v; }
+  function stars(n) { return Array.from({ length: n }, () => ({ x: Math.random(), y: Math.random(), r: rand(.4, 1.6), p: rand(0, TAU), s: rand(.5, 2) })); }
+  function drawStars(list, t, maxY, alpha) {
+    for (const s of list) {
+      if (s.y > maxY) continue;
+      const a = alpha * (.55 + .45 * Math.sin(t * s.s + s.p));
+      ctx.fillStyle = `rgba(255,255,255,${a})`;
+      ctx.beginPath(); ctx.arc(s.x * W, s.y * H, s.r * DPR, 0, TAU); ctx.fill();
+    }
+  }
+  function vignette(strength) {
+    const g = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * .3, W / 2, H / 2, Math.max(W, H) * .75);
+    g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, `rgba(0,0,0,${strength})`);
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  }
+
+  /* =========================================================
+   * 💿 レコード
+   * ========================================================= */
+  function sceneRecord() {
+    let dust = [];
+    const resize = () => { dust = Array.from({ length: 70 }, () => ({ x: Math.random(), y: Math.random(), v: rand(.002, .008), r: rand(.6, 2), p: rand(0, TAU) })); };
+    resize();
+    function draw(t) {
+      // 部屋の暗がり＋ランプの暖かい光
+      const bg = ctx.createRadialGradient(W * .72, H * .1, 0, W * .6, H * .3, Math.max(W, H));
+      bg.addColorStop(0, '#5a3a22'); bg.addColorStop(.35, '#2a1a10'); bg.addColorStop(1, '#0b0705');
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+      // 木の台
+      const ty = H * .62;
+      const wood = ctx.createLinearGradient(0, ty, 0, H);
+      wood.addColorStop(0, '#6b4226'); wood.addColorStop(1, '#2b170b');
+      ctx.fillStyle = wood; ctx.fillRect(0, ty, W, H - ty);
+      ctx.globalAlpha = .12; ctx.strokeStyle = '#000';
+      for (let i = 0; i < 26; i++) { const y = ty + (i / 26) * (H - ty); ctx.lineWidth = DPR * (1 + (i % 3)); ctx.beginPath(); ctx.moveTo(0, y); ctx.bezierCurveTo(W * .3, y + 6 * DPR, W * .6, y - 6 * DPR, W, y + 3 * DPR); ctx.stroke(); }
+      ctx.globalAlpha = 1;
+
+      // プレーヤー本体（少し斜め上から見た楕円）
+      const cx = W * .5, cy = H * .6, R = Math.min(W * .3, H * .52);
+      const squash = .42;
+      ctx.save();
+      ctx.shadowColor = 'rgba(0,0,0,.6)'; ctx.shadowBlur = R * .15; ctx.shadowOffsetY = R * .05;
+      const body = ctx.createLinearGradient(0, cy - R * squash * 1.3, 0, cy + R * squash * 1.3);
+      body.addColorStop(0, '#3b2a1e'); body.addColorStop(1, '#1a120c');
+      ctx.fillStyle = body;
+      roundRectE(cx - R * 1.4, cy - R * squash * 1.3, R * 2.8, R * squash * 2.6, R * .12); ctx.fill();
+      ctx.restore();
+      ctx.strokeStyle = 'rgba(255,200,150,.12)'; ctx.lineWidth = DPR * 2;
+      roundRectE(cx - R * 1.4, cy - R * squash * 1.3, R * 2.8, R * squash * 2.6, R * .12); ctx.stroke();
+
+      // 盤（プラッター）
+      ctx.fillStyle = '#111';
+      ctx.beginPath(); ctx.ellipse(cx - R * .25, cy + R * squash * .06, R * 1.03, R * squash * 1.03, 0, 0, TAU); ctx.fill();
+
+      // レコード（回転は溝のゆらぎとラベルで表現）
+      const rx = cx - R * .25, ry = cy;
+      const ang = t * TAU * (33.3 / 60);
+      ctx.save();
+      ctx.translate(rx, ry); ctx.scale(1, squash);
+      const vg = ctx.createRadialGradient(0, 0, R * .2, 0, 0, R);
+      vg.addColorStop(0, '#1b1b1b'); vg.addColorStop(1, '#070707');
+      ctx.fillStyle = vg; ctx.beginPath(); ctx.arc(0, 0, R, 0, TAU); ctx.fill();
+      // 溝
+      for (let i = 0; i < 46; i++) {
+        const rr = R * (.36 + .62 * i / 46);
+        ctx.strokeStyle = `rgba(255,255,255,${.025 + .02 * Math.sin(i * 1.7)})`;
+        ctx.lineWidth = DPR; ctx.beginPath(); ctx.arc(0, 0, rr, 0, TAU); ctx.stroke();
+      }
+      // 回転する光の筋（回っていることが分かる）
+      ctx.rotate(ang);
+      for (let k = 0; k < 2; k++) {
+        ctx.rotate(Math.PI);
+        const sh = ctx.createLinearGradient(0, 0, R, 0);
+        sh.addColorStop(0, 'rgba(255,255,255,0)'); sh.addColorStop(.6, 'rgba(255,255,255,.05)'); sh.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.fillStyle = sh; ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, R * .98, -.12, .12); ctx.closePath(); ctx.fill();
+      }
+      // ラベル
+      const lg = ctx.createRadialGradient(0, 0, 0, 0, 0, R * .33);
+      lg.addColorStop(0, '#f2b84b'); lg.addColorStop(1, '#c2410c');
+      ctx.fillStyle = lg; ctx.beginPath(); ctx.arc(0, 0, R * .33, 0, TAU); ctx.fill();
+      ctx.fillStyle = 'rgba(80,20,0,.85)';
+      ctx.font = `bold ${R * .055}px sans-serif`; ctx.textAlign = 'center';
+      ctx.fillText('SEKAI TSUNAGU', 0, -R * .12);
+      ctx.font = `${R * .045}px sans-serif`;
+      ctx.fillText('RADIO  33⅓', 0, R * .16);
+      ctx.fillStyle = '#ddd'; ctx.beginPath(); ctx.arc(0, 0, R * .02, 0, TAU); ctx.fill();
+      ctx.restore();
+      // 固定の照り返し（回らない）
+      ctx.save(); ctx.translate(rx, ry); ctx.scale(1, squash);
+      const hl = ctx.createLinearGradient(-R, -R, R, R);
+      hl.addColorStop(.3, 'rgba(255,220,180,0)'); hl.addColorStop(.45, 'rgba(255,220,180,.08)'); hl.addColorStop(.55, 'rgba(255,220,180,0)');
+      ctx.fillStyle = hl; ctx.beginPath(); ctx.arc(0, 0, R, 0, TAU); ctx.fill();
+      ctx.restore();
+
+      // トーンアーム（針先がわずかに揺れる）
+      const px = cx + R * 1.05, py = cy - R * squash * .85;
+      const wob = Math.sin(t * 3.1) * .004 + Math.sin(t * 7.3) * .002;
+      const tipX = rx + R * .62 + R * wob, tipY = ry + R * squash * .38;
+      const mg = ctx.createRadialGradient(px - R * .03, py - R * .03, 0, px, py, R * .11);
+      mg.addColorStop(0, '#f3f4f6'); mg.addColorStop(1, '#4b5563');
+      ctx.fillStyle = mg; ctx.beginPath(); ctx.ellipse(px, py, R * .11, R * .11 * .8, 0, 0, TAU); ctx.fill();
+      // カウンターウェイト
+      ctx.fillStyle = '#374151'; ctx.beginPath(); ctx.ellipse(px + R * .13, py - R * .05, R * .06, R * .05, -.4, 0, TAU); ctx.fill();
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = 'rgba(0,0,0,.35)'; ctx.lineWidth = R * .03;
+      ctx.beginPath(); ctx.moveTo(px, py + R * .04); ctx.quadraticCurveTo(px - R * .12, tipY + R * .02, tipX + R * .14, tipY + R * .03); ctx.stroke();
+      const ag = ctx.createLinearGradient(px, py, tipX, tipY);
+      ag.addColorStop(0, '#e5e7eb'); ag.addColorStop(1, '#9ca3af');
+      ctx.strokeStyle = ag; ctx.lineWidth = R * .026;
+      ctx.beginPath(); ctx.moveTo(px, py); ctx.quadraticCurveTo(px - R * .12, tipY - R * .02, tipX + R * .14, tipY - R * .01); ctx.stroke();
+      // ヘッドシェル
+      ctx.save(); ctx.translate(tipX + R * .08, tipY - R * .005); ctx.rotate(-.35);
+      ctx.fillStyle = '#d1d5db'; ctx.beginPath(); ctx.moveTo(-R * .1, -R * .028); ctx.lineTo(R * .05, -R * .035); ctx.lineTo(R * .05, R * .035); ctx.lineTo(-R * .1, R * .028); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#111'; ctx.fillRect(-R * .09, -R * .012, R * .05, R * .024);
+      ctx.restore();
+
+      // ランプの光の中を舞うほこり
+      ctx.globalCompositeOperation = 'lighter';
+      for (const d of dust) {
+        d.y -= d.v * .2; d.x += Math.sin(t * .3 + d.p) * .0004;
+        if (d.y < 0) { d.y = 1; d.x = Math.random(); }
+        const a = .15 + .15 * Math.sin(t + d.p);
+        ctx.fillStyle = `rgba(255,210,150,${a})`;
+        ctx.beginPath(); ctx.arc(d.x * W, d.y * H, d.r * DPR, 0, TAU); ctx.fill();
+      }
+      ctx.globalCompositeOperation = 'source-over';
+      vignette(.55);
+    }
+    function roundRectE(x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
+    return { draw, resize };
+  }
+
+  /* =========================================================
+   * 🔥 焚き火
+   * ========================================================= */
+  function sceneFire() {
+    const st = stars(260);
+    const n = makeNoise(7);
+    let flames = [], sparks = [];
+    function draw(t, dt) {
+      const sky = ctx.createLinearGradient(0, 0, 0, H);
+      sky.addColorStop(0, '#02030a'); sky.addColorStop(.6, '#0a0e1f'); sky.addColorStop(1, '#130b08');
+      ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H);
+      drawStars(st, t, .55, .9);
+      // 森のシルエット
+      ctx.fillStyle = '#04050a';
+      ctx.beginPath(); ctx.moveTo(0, H);
+      for (let x = 0; x <= W; x += 6 * DPR) {
+        const u = x / W;
+        const tree = Math.abs(Math.sin(u * 60)) ** 6 * .09 + fbm(n, u * 8, 3) * .12;
+        ctx.lineTo(x, H * (.62 - tree));
+      }
+      ctx.lineTo(W, H); ctx.fill();
+      // 地面
+      const gy = H * .72;
+      ctx.fillStyle = '#0b0705'; ctx.fillRect(0, gy, W, H - gy);
+
+      const fx = W * .5, fy = H * .8, S = Math.min(W, H);
+      const flick = .85 + .1 * Math.sin(t * 9) + .05 * Math.sin(t * 23);
+      // 地面を照らす光
+      const glow = ctx.createRadialGradient(fx, fy, 0, fx, fy, S * .75 * flick);
+      glow.addColorStop(0, 'rgba(255,140,40,.55)'); glow.addColorStop(.4, 'rgba(200,70,20,.18)'); glow.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = glow; ctx.fillRect(0, 0, W, H);
+      // 石
+      for (let i = 0; i < 9; i++) {
+        const a = Math.PI * (i / 8);
+        const sx = fx + Math.cos(a + Math.PI) * S * .2, sy = fy + S * .03 + Math.sin(a) * S * .035;
+        ctx.fillStyle = `rgb(${40 + i * 3},${32 + i * 2},${28})`;
+        ctx.beginPath(); ctx.ellipse(sx, sy, S * .035, S * .022, 0, 0, TAU); ctx.fill();
+        ctx.fillStyle = 'rgba(255,120,40,.25)'; ctx.beginPath(); ctx.ellipse(sx, sy - S * .008, S * .03, S * .01, 0, 0, TAU); ctx.fill();
+      }
+      // 薪
+      ctx.lineCap = 'round';
+      [[-.15, .02, .12, -.03], [.15, .02, -.1, -.04], [-.12, -.01, .14, .01]].forEach(([x1, y1, x2, y2]) => {
+        ctx.strokeStyle = '#3a2212'; ctx.lineWidth = S * .035;
+        ctx.beginPath(); ctx.moveTo(fx + x1 * S, fy + y1 * S); ctx.lineTo(fx + x2 * S, fy + y2 * S); ctx.stroke();
+        ctx.strokeStyle = 'rgba(255,90,20,.6)'; ctx.lineWidth = S * .01;
+        ctx.beginPath(); ctx.moveTo(fx + x1 * S * .6, fy + y1 * S); ctx.lineTo(fx + x2 * S * .6, fy + y2 * S); ctx.stroke();
+      });
+      // 炎の粒
+      const spawn = Math.min(10, Math.ceil(dt * 420));
+      for (let i = 0; i < spawn; i++) flames.push({ x: fx + rand(-.1, .1) * S * (Math.random() < .5 ? .6 : 1), y: fy - S * .02, vx: rand(-.02, .02) * S, vy: -rand(.18, .34) * S, life: 0, max: rand(.5, 1.1), r: rand(.03, .06) * S });
+      if (Math.random() < dt * 6) sparks.push({ x: fx + rand(-.06, .06) * S, y: fy - S * .1, vx: rand(-.06, .06) * S, vy: -rand(.25, .5) * S, life: 0, max: rand(1.2, 2.6) });
+      ctx.globalCompositeOperation = 'lighter';
+      flames = flames.filter(f => (f.life += dt) < f.max);
+      for (const f of flames) {
+        const k = f.life / f.max;
+        f.x += (f.vx + Math.sin(t * 4 + f.y * .01) * S * .03 - (f.x - fx) * .8) * dt;
+        f.y += f.vy * dt;
+        const r = f.r * (1 - k * .7);
+        const col = k < .18 ? [255, 220, 140] : k < .5 ? [255, 140, 40] : [210, 55, 15];
+        const g = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, r);
+        g.addColorStop(0, `rgba(${col[0]},${col[1]},${col[2]},${.28 * (1 - k)})`); g.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(f.x, f.y, r, 0, TAU); ctx.fill();
+      }
+      sparks = sparks.filter(s => (s.life += dt) < s.max);
+      for (const s of sparks) {
+        s.vx += Math.sin(t * 3 + s.y) * S * .05 * dt; s.x += s.vx * dt; s.y += s.vy * dt; s.vy *= .995;
+        ctx.fillStyle = `rgba(255,${180 - s.life * 40},80,${1 - s.life / s.max})`;
+        ctx.beginPath(); ctx.arc(s.x, s.y, 1.6 * DPR, 0, TAU); ctx.fill();
+      }
+      ctx.globalCompositeOperation = 'source-over';
+      vignette(.6);
+    }
+    return { draw };
+  }
+
+  /* =========================================================
+   * 🌅 夕焼けの湖（空の色がゆっくり移り変わる）
+   * ========================================================= */
+  function sceneLake() {
+    const n1 = makeNoise(11), n2 = makeNoise(23), n3 = makeNoise(37);
+    let clouds = [], birds = [];
+    const resize = () => { clouds = Array.from({ length: 9 }, () => ({ x: Math.random(), y: rand(.06, .32), w: rand(.15, .35), s: rand(.002, .006), a: rand(.25, .55) })); };
+    resize();
+    const mix = (a, b, k) => a.map((v, i) => Math.round(v + (b[i] - v) * k));
+    function draw(t, dt) {
+      const k = (Math.sin(t * .02) + 1) / 2;        // 約5分で夕方⇔黄昏を行き来
+      const top = mix([40, 60, 140], [20, 18, 60], k), mid = mix([250, 150, 90], [190, 80, 110], k), low = mix([255, 210, 140], [255, 140, 90], k);
+      const horizon = H * .58;
+      const sky = ctx.createLinearGradient(0, 0, 0, horizon);
+      sky.addColorStop(0, `rgb(${top})`); sky.addColorStop(.65, `rgb(${mid})`); sky.addColorStop(1, `rgb(${low})`);
+      ctx.fillStyle = sky; ctx.fillRect(0, 0, W, horizon + 2);
+      // 太陽
+      const sx = W * .62, sy = H * (.27 + .1 * k);   // ゆっくり山の向こうへ沈んでいく
+      const sg = ctx.createRadialGradient(sx, sy, 0, sx, sy, H * .35);
+      sg.addColorStop(0, 'rgba(255,245,210,1)'); sg.addColorStop(.06, 'rgba(255,220,150,.9)'); sg.addColorStop(.25, 'rgba(255,170,90,.3)'); sg.addColorStop(1, 'rgba(255,150,80,0)');
+      ctx.fillStyle = sg; ctx.fillRect(0, 0, W, horizon);
+      // 雲
+      for (const c of clouds) {
+        c.x += c.s * dt * .3; if (c.x > 1.3) c.x = -.4;
+        const cx = c.x * W, cy = c.y * H, cw = c.w * W;
+        const cc = mix([255, 200, 170], [200, 120, 150], k);
+        for (let i = 0; i < 7; i++) {
+          const px = cx + (i - 3) * cw * .14, py = cy + Math.sin(i * 2.3 + c.y * 50) * cw * .025, pr = cw * (.1 + .05 * Math.abs(Math.sin(i * 1.7)));
+          const g = ctx.createRadialGradient(px, py, 0, px, py, pr);
+          g.addColorStop(0, `rgba(${cc},${c.a})`); g.addColorStop(1, `rgba(${cc},0)`);
+          ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(px, py, pr, pr * .4, 0, 0, TAU); ctx.fill();
+        }
+      }
+      // 山並み（遠い順）
+      const ranges = [[n1, .44, .16, `rgba(${mix([150, 110, 150], [90, 60, 110], k)},1)`, 3], [n2, .5, .12, `rgba(${mix([95, 70, 110], [55, 35, 80], k)},1)`, 5], [n3, .555, .08, `rgba(${mix([45, 35, 60], [25, 18, 40], k)},1)`, 7]];
+      const ridge = [];
+      for (const [nn, base, amp, col, f] of ranges) {
+        ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(0, horizon);
+        const pts = [];
+        for (let x = 0; x <= W; x += 4 * DPR) { const y = H * (base - fbm(nn, x / W * f, 4) * amp); pts.push([x, y]); ctx.lineTo(x, y); }
+        ctx.lineTo(W, horizon); ctx.fill();
+        ridge.push([pts, col]);
+      }
+      // 湖（反射）
+      const water = ctx.createLinearGradient(0, horizon, 0, H);
+      water.addColorStop(0, `rgb(${mix(low, mid, .3)})`); water.addColorStop(.4, `rgb(${mix(mid, top, .5)})`); water.addColorStop(1, `rgb(${mix(top, [5, 5, 20], .5)})`);
+      ctx.fillStyle = water; ctx.fillRect(0, horizon, W, H - horizon);
+      ctx.globalAlpha = .45;
+      for (const [pts, col] of ridge) {
+        ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(0, horizon);
+        for (const [x, y] of pts) ctx.lineTo(x, horizon + (horizon - y) * .9);
+        ctx.lineTo(W, horizon); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+      // 太陽の光の道とさざ波
+      for (let i = 0; i < 70; i++) {
+        const yy = horizon + (i / 70) ** 1.6 * (H - horizon);
+        const wv = (.02 + .12 * (i / 70)) * W;
+        const off = Math.sin(t * 1.3 + i * .7) * wv * .3;
+        ctx.fillStyle = `rgba(255,${220 - i},${170 - i},${.5 * (1 - i / 70)})`;
+        ctx.fillRect(sx - wv / 2 + off, yy, wv * (.4 + .6 * Math.abs(Math.sin(t + i))), DPR * (1 + i / 30));
+      }
+      ctx.strokeStyle = 'rgba(255,255,255,.06)'; ctx.lineWidth = DPR;
+      for (let i = 0; i < 30; i++) { const yy = horizon + ((i / 30 + t * .01) % 1) ** 1.5 * (H - horizon); ctx.beginPath(); ctx.moveTo(0, yy); ctx.lineTo(W, yy + Math.sin(t + i) * 2); ctx.stroke(); }
+      // 鳥（ときどき横切る）
+      if (Math.random() < dt * .05 && birds.length < 6) { const y = rand(.12, .35); for (let i = 0; i < 4; i++) birds.push({ x: -.05 - i * .025, y: y + i * .012 * (i % 2 ? 1 : -1), s: rand(.025, .035), p: rand(0, TAU) }); }
+      birds = birds.filter(b => (b.x += b.s * dt) < 1.1);
+      ctx.strokeStyle = 'rgba(20,10,20,.8)'; ctx.lineWidth = 1.5 * DPR;
+      for (const b of birds) { const x = b.x * W, y = b.y * H, w = 9 * DPR, f = Math.sin(t * 8 + b.p) * 4 * DPR; ctx.beginPath(); ctx.moveTo(x - w, y - f); ctx.quadraticCurveTo(x - w / 2, y - 3 * DPR, x, y); ctx.quadraticCurveTo(x + w / 2, y - 3 * DPR, x + w, y - f); ctx.stroke(); }
+      vignette(.35);
+    }
+    return { draw, resize };
+  }
+
+  /* =========================================================
+   * 🌧 雨の夜の窓（街の灯りのボケ＋窓をつたう雨粒）
+   * ========================================================= */
+  function sceneRain() {
+    let bokeh = [], drops = [], streaks = [];
+    const cols = [[255, 180, 90], [255, 120, 80], [120, 180, 255], [255, 220, 150], [200, 120, 255], [120, 255, 200]];
+    const resize = () => {
+      bokeh = Array.from({ length: 70 }, () => ({ x: Math.random(), y: rand(.25, .95), r: rand(.02, .07), c: cols[Math.floor(Math.random() * cols.length)], a: rand(.15, .45), p: rand(0, TAU), s: rand(.2, .8), v: rand(-.004, .004) }));
+      drops = Array.from({ length: 160 }, () => ({ x: Math.random(), y: Math.random(), r: rand(1.5, 4.5) }));
+      streaks = [];
+    };
+    resize();
+    function draw(t, dt) {
+      const bg = ctx.createLinearGradient(0, 0, 0, H);
+      bg.addColorStop(0, '#05070f'); bg.addColorStop(1, '#141024');
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+      const S = Math.min(W, H);
+      ctx.globalCompositeOperation = 'lighter';
+      for (const b of bokeh) {
+        b.x += b.v * dt * .2; if (b.x < -.1) b.x = 1.1; if (b.x > 1.1) b.x = -.1;
+        const a = b.a * (.7 + .3 * Math.sin(t * b.s + b.p));
+        const x = b.x * W, y = b.y * H, r = b.r * S;
+        const g = ctx.createRadialGradient(x, y, r * .2, x, y, r);
+        g.addColorStop(0, `rgba(${b.c},${a})`); g.addColorStop(.8, `rgba(${b.c},${a * .6})`); g.addColorStop(1, `rgba(${b.c},0)`);
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
+      }
+      ctx.globalCompositeOperation = 'source-over';
+      // ガラスの曇り
+      ctx.fillStyle = 'rgba(40,50,80,.18)'; ctx.fillRect(0, 0, W, H);
+      // 止まっている雨粒
+      for (const d of drops) {
+        const x = d.x * W, y = d.y * H, r = d.r * DPR;
+        ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.beginPath(); ctx.arc(x, y + r * .3, r, 0, TAU); ctx.fill();
+        ctx.fillStyle = 'rgba(200,220,255,.25)'; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,.55)'; ctx.beginPath(); ctx.arc(x - r * .3, y - r * .35, r * .3, 0, TAU); ctx.fill();
+      }
+      // つたい落ちる雨粒
+      if (Math.random() < dt * 2.5) streaks.push({ x: Math.random(), y: rand(-.05, .5), r: rand(3, 6), v: rand(.04, .12), w: rand(0, TAU), trail: [] });
+      streaks = streaks.filter(s => s.y < 1.08);
+      for (const s of streaks) {
+        const prevX = s.x * W, prevY = s.y * H;
+        s.y += s.v * dt * (Math.random() < .03 ? 4 : 1);
+        s.x += Math.sin(t * 2 + s.w) * .0004;
+        s.trail.push([prevX, prevY]); if (s.trail.length > 60) s.trail.shift();
+        ctx.strokeStyle = 'rgba(190,210,255,.18)'; ctx.lineWidth = s.r * .6 * DPR; ctx.lineCap = 'round';
+        ctx.beginPath(); s.trail.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.stroke();
+        const x = s.x * W, y = s.y * H, r = s.r * DPR;
+        ctx.fillStyle = 'rgba(210,225,255,.4)'; ctx.beginPath(); ctx.ellipse(x, y, r * .85, r, 0, 0, TAU); ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,.7)'; ctx.beginPath(); ctx.arc(x - r * .3, y - r * .4, r * .28, 0, TAU); ctx.fill();
+      }
+      // 窓枠
+      ctx.fillStyle = '#07060a';
+      const fw = S * .02;
+      ctx.fillRect(0, 0, W, fw); ctx.fillRect(0, H - fw * 1.5, W, fw * 1.5); ctx.fillRect(0, 0, fw, H); ctx.fillRect(W - fw, 0, fw, H);
+      ctx.fillRect(W / 2 - fw / 2, 0, fw, H);
+      vignette(.55);
+    }
+    return { draw, resize };
+  }
+
+  /* =========================================================
+   * 🌙 月夜の海
+   * ========================================================= */
+  function sceneOcean() {
+    const st = stars(320);
+    let shoot = null;
+    function draw(t, dt) {
+      const horizon = H * .56;
+      const sky = ctx.createLinearGradient(0, 0, 0, horizon);
+      sky.addColorStop(0, '#020412'); sky.addColorStop(1, '#0d1a3a');
+      ctx.fillStyle = sky; ctx.fillRect(0, 0, W, horizon + 1);
+      drawStars(st, t, .55, .95);
+      // 流れ星
+      if (!shoot && Math.random() < dt * .08) shoot = { x: rand(.1, .7), y: rand(.05, .25), l: 0 };
+      if (shoot) {
+        shoot.l += dt * 1.6;
+        const x = (shoot.x + shoot.l * .25) * W, y = (shoot.y + shoot.l * .1) * H;
+        const g = ctx.createLinearGradient(x, y, x - W * .08, y - H * .032);
+        g.addColorStop(0, `rgba(255,255,255,${1 - shoot.l})`); g.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.strokeStyle = g; ctx.lineWidth = 2 * DPR; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - W * .08, y - H * .032); ctx.stroke();
+        if (shoot.l > 1) shoot = null;
+      }
+      // 月
+      const mx = W * .7, my = H * .2, mr = Math.min(W, H) * .07;
+      const halo = ctx.createRadialGradient(mx, my, mr, mx, my, mr * 6);
+      halo.addColorStop(0, 'rgba(200,215,255,.35)'); halo.addColorStop(1, 'rgba(200,215,255,0)');
+      ctx.fillStyle = halo; ctx.fillRect(0, 0, W, horizon);
+      const mg = ctx.createRadialGradient(mx - mr * .3, my - mr * .3, mr * .1, mx, my, mr);
+      mg.addColorStop(0, '#fffef5'); mg.addColorStop(1, '#d9dbe6');
+      ctx.fillStyle = mg; ctx.beginPath(); ctx.arc(mx, my, mr, 0, TAU); ctx.fill();
+      ctx.fillStyle = 'rgba(160,165,190,.35)';
+      [[-.3, -.2, .18], [.25, .1, .22], [-.05, .35, .12], [.35, -.35, .1]].forEach(([a, b, r]) => { ctx.beginPath(); ctx.arc(mx + a * mr, my + b * mr, r * mr, 0, TAU); ctx.fill(); });
+      // 海
+      const sea = ctx.createLinearGradient(0, horizon, 0, H);
+      sea.addColorStop(0, '#0b1733'); sea.addColorStop(1, '#01030a');
+      ctx.fillStyle = sea; ctx.fillRect(0, horizon, W, H - horizon);
+      // 波の線と月の光の道
+      for (let i = 0; i < 90; i++) {
+        const p = i / 90, yy = horizon + p ** 1.8 * (H - horizon);
+        const amp = (1 + p * 8) * DPR;
+        ctx.strokeStyle = `rgba(120,150,210,${.025 + p * .035})`; ctx.lineWidth = DPR * (1 + p);
+        ctx.beginPath();
+        for (let x = 0; x <= W; x += 12 * DPR) ctx.lineTo(x, yy + Math.sin(x / (60 * DPR * (1 + p * 3)) + t * (.6 + p * .6) + i * 2.1) * amp * .6);
+        ctx.stroke();
+        const w = (.015 + p * .18) * W;
+        for (let j = 0; j < 3; j++) {
+          const off = (Math.sin(t * 1.7 + i * 1.3 + j * 2) * .5) * w;
+          ctx.fillStyle = `rgba(230,235,255,${(.55 - p * .4) * (.4 + .6 * Math.abs(Math.sin(t * 2 + i + j)))})`;
+          ctx.fillRect(mx - w / 2 + off + (j - 1) * w * .3, yy, w * .25, DPR * (1 + p * 2));
+        }
+      }
+      vignette(.5);
+    }
+    return { draw };
+  }
+
+  /* =========================================================
+   * 🌌 オーロラ
+   * ========================================================= */
+  function sceneAurora() {
+    const st = stars(380);
+    const n = makeNoise(5), m = makeNoise(99);
+    // オーロラは小さなキャンバスに描いて拡大（ぼかしが自然にかかり、軽い）
+    const off = document.createElement('canvas'), oc = off.getContext('2d');
+    let ridges = null;
+    function resize() {
+      off.width = 240; off.height = 135;
+      // とがった雪山（尾根状ノイズ）
+      const mk = (f, base, amp, seed) => { const nn = makeNoise(seed); const pts = []; for (let x = 0; x <= W; x += 4 * DPR) { const u = x / W; let v = 0, a = .55, fr = f; for (let o = 0; o < 5; o++) { v += a * (1 - Math.abs(nn(u * fr) * 2 - 1)); a *= .5; fr *= 2.1; } pts.push([x, H * (base - v * amp)]); } return pts; };
+      ridges = [mk(2.2, .86, .32, 41), mk(3.4, .95, .22, 77)];
+    }
+    resize();
+    function draw(t) {
+      const sky = ctx.createLinearGradient(0, 0, 0, H);
+      sky.addColorStop(0, '#01020a'); sky.addColorStop(.7, '#061528'); sky.addColorStop(1, '#0a1f2e');
+      ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H);
+      drawStars(st, t, .7, .9);
+      const ow = off.width, oh = off.height;
+      oc.clearRect(0, 0, ow, oh);
+      oc.globalCompositeOperation = 'lighter';
+      const bands = [[.3, [70, 255, 150], 1], [.4, [90, 210, 255], .6], [.24, [190, 110, 255], .45]];
+      for (const [base, col, str] of bands) {
+        for (let x = 0; x < ow; x++) {
+          const u = x / ow;
+          const y = oh * (base + .14 * (fbm(n, u * 2.5 + t * .025 + base * 10, 4) - .5) + .04 * Math.sin(u * 7 + t * .3));
+          const hgt = oh * (.15 + .3 * fbm(m, u * 4 - t * .04 + base * 7, 3));
+          const a = str * .75 * (.3 + .7 * fbm(m, u * 14 + t * .25, 3)) ** 1.5;
+          const g = oc.createLinearGradient(0, y - hgt, 0, y + oh * .03);
+          g.addColorStop(0, `rgba(${col},0)`); g.addColorStop(.8, `rgba(${col},${a})`); g.addColorStop(1, `rgba(${col},0)`);
+          oc.fillStyle = g; oc.fillRect(x, y - hgt, 1, hgt + oh * .03);
+        }
+      }
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(off, 0, 0, W, H);
+      ctx.globalCompositeOperation = 'source-over';
+      ridges.forEach((pts, i) => {
+        const g = ctx.createLinearGradient(0, H * .5, 0, H);
+        g.addColorStop(0, i ? '#7f9cb3' : '#c3d6e4'); g.addColorStop(.35, i ? '#1b2a3a' : '#334a60'); g.addColorStop(1, '#050a12');
+        ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(0, H); pts.forEach(([x, y]) => ctx.lineTo(x, y)); ctx.lineTo(W, H); ctx.fill();
+        ctx.fillStyle = `rgba(120,255,190,${.04 + i * .02})`; ctx.fill();
+      });
+      vignette(.45);
+    }
+    return { draw, resize };
+  }
+
+  /* ---------- シーン管理 ---------- */
+  const SCENES = { record: sceneRecord, fire: sceneFire, lake: sceneLake, rain: sceneRain, ocean: sceneOcean, aurora: sceneAurora };
+  const ORDER = Object.keys(SCENES);
+  const q = new URLSearchParams(location.search);
+  let curName = SCENES[q.get('scene')] ? q.get('scene') : (localStorage.getItem('bgv_scene') || 'record');
+  if (!SCENES[curName]) curName = 'record';
+  let cur = null, t0 = performance.now(), last = t0;
+  const fade = document.getElementById('fade');
+
+  function setScene(name, withFade) {
+    if (!SCENES[name]) return;
+    const go = () => {
+      curName = name; cur = SCENES[name](); if (cur.resize) cur.resize();
+      try { localStorage.setItem('bgv_scene', name); } catch (e) {}
+      document.querySelectorAll('[data-s]').forEach(b => b.classList.toggle('on', b.dataset.s === name));
+      fade.style.opacity = 0;
+    };
+    if (withFade && cur) { fade.style.opacity = 1; setTimeout(go, 1200); } else go();
+  }
+
+  function frame(now) {
+    const dt = Math.min(.05, (now - last) / 1000); last = now;
+    const t = (now - t0) / 1000;
+    if (cur) { ctx.save(); cur.draw(t, dt); ctx.restore(); }
+    requestAnimationFrame(frame);
+  }
+
+  /* ---------- 文字（ON AIR・番組名・時計） ---------- */
+  const ov = document.getElementById('overlay');
+  const title = q.get('title') || '';
+  document.getElementById('ov-title').textContent = title;
+  const clockOn = q.get('clock') === '1';
+  document.getElementById('ov-clock').hidden = !clockOn;
+  ov.hidden = !(title || clockOn);
+  setInterval(() => {
+    const d = new Date();
+    document.getElementById('ov-clock').textContent = d.toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
+  }, 1000);
+
+  /* ---------- 自動切替 ---------- */
+  let cycleSec = Number(q.get('cycle')) || 0, cycleTimer = 0;
+  function setCycle(sec) {
+    cycleSec = sec; clearInterval(cycleTimer);
+    if (sec > 0) cycleTimer = setInterval(() => setScene(ORDER[(ORDER.indexOf(curName) + 1) % ORDER.length], true), sec * 1000);
+    document.getElementById('b-cycle').classList.toggle('on', sec > 0);
+  }
+
+  /* ---------- メニュー（マウスを止めると隠れる） ---------- */
+  const menu = document.getElementById('menu');
+  let hideT = 0, menuLocked = false;
+  function showMenu() {
+    if (menuLocked) return;
+    menu.classList.remove('hide'); document.body.classList.remove('nocursor');
+    clearTimeout(hideT); hideT = setTimeout(() => { menu.classList.add('hide'); document.body.classList.add('nocursor'); }, 2500);
+  }
+  if (q.get('ui') === '0') { menu.classList.add('hide'); document.body.classList.add('nocursor'); } else showMenu();
+  addEventListener('mousemove', showMenu);
+  document.querySelectorAll('[data-s]').forEach(b => b.onclick = () => setScene(b.dataset.s, true));
+  document.getElementById('b-cycle').onclick = () => setCycle(cycleSec ? 0 : 300);
+  document.getElementById('b-text').onclick = () => { ov.hidden = !ov.hidden; if (!ov.hidden && !title && !clockOn) { document.getElementById('ov-clock').hidden = false; } };
+  document.getElementById('b-full').onclick = toggleFull;
+  function toggleFull() { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => {}); }
+  addEventListener('keydown', e => {
+    const i = Number(e.key);
+    if (i >= 1 && i <= ORDER.length) setScene(ORDER[i - 1], true);
+    else if (e.key === 'c' || e.key === 'C') setCycle(cycleSec ? 0 : 300);
+    else if (e.key === 't' || e.key === 'T') document.getElementById('b-text').click();
+    else if (e.key === 'f' || e.key === 'F') toggleFull();
+    else if (e.key === 'h' || e.key === 'H') { menuLocked = !menuLocked; menu.classList.toggle('hide', menuLocked); }
+  });
+
+  addEventListener('resize', resize);
+  resize();
+  setScene(curName, false);
+  setCycle(cycleSec);
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

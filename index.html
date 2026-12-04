@@ -408,6 +408,7 @@
       <p class="hint">YouTube でライブ配信を始めたら「共有 → コピー」したURLを貼って <b>保存</b>。聴く画面に「📺 YouTube Liveでも配信中」が出て、そのまま見られます。<br>チャンネルのURL（youtube.com/channel/UC…）を貼っておくと、毎回貼り替えなくても配信中のライブが表示されます。※ @から始まるURLは使えません。</p>
       <div class="ctl-row small">
         <button class="btn sm" id="btn-obs-url" type="button">🖥 OBS用の画面URLをコピー</button>
+        <a class="btn sm" href="bgv.html" target="_blank" rel="noopener">🎬 背景映像（BGV）を開く</a>
         <button class="btn sm ghost" id="btn-yt-guide" type="button">📖 YouTube Live のやり方</button>
       </div>
 
@@ -595,6 +596,7 @@
           <button class="tab" type="button" data-obs="o2">OBSの画面</button>
           <button class="tab" type="button" data-obs="o3">方法B（PCで放送）</button>
           <button class="tab" type="button" data-obs="o4">方法A（スマホで放送）</button>
+          <button class="tab" type="button" data-obs="o6">背景映像（BGV）</button>
           <button class="tab" type="button" data-obs="o5">困ったとき</button>
         </div>
 
@@ -656,6 +658,22 @@
             <li>スマホのスタジオで <b>🔴 ON AIR開始</b>（📡 音声配信も始まります）。スマホは画面を消さず、充電しながら。</li>
           </ol>
           <p class="hint">URLの最後に <code>&amp;bg=none</code> を付けると背景が透明になり、カメラ映像などの上に字幕だけを重ねられます（字幕のソースを一番上に）。<br>表示が古いときは、ブラウザのソースを選んで「プロパティ → 現在のページのキャッシュを更新」。</p>
+        </div>
+
+        <div class="obs-pane" id="o6" hidden>
+          <h3>🎬 背景映像（BGV）を流す</h3>
+          <p class="hint">レコード・焚き火・夕焼けの湖・雨の夜の窓・月夜の海・オーロラの6つの動く背景です。ずっと動き続けるので、継ぎ目もファイルもいりません。</p>
+          <ol class="steps">
+            <li>PC の Chrome で <b><a class="link" href="bgv.html" target="_blank" rel="noopener">bgv.html</a></b> を開きます（👥 公開設定の「🎬 背景映像（BGV）を開く」からも開けます）。</li>
+            <li>下のボタン（または数字キー 1〜6）でシーンを選びます。マウスを止めるとメニューと矢印は自動で消えます。<b>F</b> キーで全画面。</li>
+            <li>OBS の <b>ソース「＋」→ ウィンドウキャプチャ</b> → そのChromeのウィンドウ（せかいつなぐラジオ BGV）を選びます。</li>
+            <li>ソースの並びは、<b>BGV を一番下</b>に。その上に「OBS用画面（<code>&amp;bg=none</code> で背景透明）」を重ねると、焚き火の上に字幕が出る配信になります。</li>
+          </ol>
+          <p class="hint">
+            ・ウィンドウキャプチャの代わりに「ブラウザ」ソースに <code>https://kenken6291.github.io/sekai-tsunagu-radio/bgv.html?scene=fire&amp;ui=0</code> を貼ると、Chromeを開いておく必要もありません（幅1920・高さ1080）。<br>
+            ・URLの指定：<code>scene=</code> record／fire／lake／rain／ocean／aurora、<code>title=番組名</code>（左上に ON AIR と番組名）、<code>clock=1</code>（時計）、<code>cycle=300</code>（300秒ごとにシーンを自動切替）、<code>ui=0</code>（メニューを隠す）。<br>
+            ・<b>C</b> キーで5分ごとの自動切替、<b>T</b> キーで文字の表示／非表示、<b>H</b> キーでメニューを固定して隠す。
+          </p>
         </div>
 
         <div class="obs-pane" id="o5" hidden>
