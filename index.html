@@ -483,7 +483,7 @@
   <dialog id="dlg-minna" class="dlg">
     <div class="dlg-body">
       <h2>📻 みんなのラジオ局の音声を流す</h2>
-      <p class="hint">みんなのラジオ局（NEON WAVE RADIO）に登録した曲・ポッドキャストを、この番組で流せます。表示されるのは<b>あなたが聴ける音声だけ</b>です（公開範囲はみんなのラジオ局の設定のまま）。</p>
+      <p class="hint">みんなのラジオ局（NEON WAVE RADIO）に登録した曲・ポッドキャストや<b>番組表（曲・ポッドキャスト・掛け合いトークの放送順）</b>を、この番組で流せます。表示されるのは<b>あなたが聴ける音声だけ</b>です（公開範囲はみんなのラジオ局の設定のまま）。</p>
 
       <div id="minna-login">
         <p class="hint">みんなのラジオ局の<b>メールアドレスとパスワード</b>でログインしてください。みんなのラジオ局でログイン済みなら、この画面は出ません。</p>
@@ -514,11 +514,11 @@
 
         <h3>流し方</h3>
         <label class="check"><input type="checkbox" id="minna-opt-hold"> 曲を流している間はマイクで聞き取らない（歌詞を翻訳しない）</label>
-        <label class="check"><input type="checkbox" id="minna-opt-holdpod"> ポッドキャストを流している間もマイクで聞き取らない（話し声を翻訳しない）</label>
+        <label class="check"><input type="checkbox" id="minna-opt-holdpod"> ポッドキャスト・掛け合いトークを流している間もマイクで聞き取らない（話し声を翻訳しない）</label>
         <label class="check"><input type="checkbox" id="minna-opt-duck"> 翻訳の読み上げ中は曲の音量を下げる</label>
         <label class="check"><input type="checkbox" id="minna-opt-notify"> 曲が始まったら字幕で曲名を知らせる（聴いている人は「🎧 一緒に聴く」で再生できます）</label>
         <label class="check"><input type="checkbox" id="minna-opt-autonext"> 終わったら続けて次を流す</label>
-        <p class="hint">※ Google Drive の音声は「⏺ 録音してアーカイブ」に一緒に録音されます。YouTube 登録の曲は埋め込み再生のため録音には入りません。<br>※ 配信・録音してよい音源（自作曲・AI作曲・許可を得た曲など）だけを流してください。</p>
+        <p class="hint">※ Google Drive の音声は「⏺ 録音してアーカイブ」に一緒に録音されます。YouTube 登録の曲は埋め込み再生のため録音には入りません。<br>※ 「📋 番組表」を選ぶと、みんなのラジオ局のスタジオで作った番組表の順番で流せます。掛け合い（掛1-2 など）はその場で声にして流します（少し待ち時間があります）。<br>※ 配信・録音してよい音源（自作曲・AI作曲・許可を得た曲など）だけを流してください。</p>
       </div>
       <div class="dlg-actions">
         <button class="btn" data-close>閉じる</button>

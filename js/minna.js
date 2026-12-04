@@ -9,6 +9,8 @@
  *  ・翻訳の読み上げ中は自動で音量を下げ（ダッキング）、曲の間はマイクで聞き取らない（歌詞を翻訳しない）
  *  ・v1.2.1 ポッドキャストを流している間もマイクで聞き取らない設定（holdPod）を曲とは別に追加
  *  ・曲が始まったら、番組の字幕に「🎵 いま流れている曲」を知らせる（聴いている人は「🎧 一緒に聴く」で再生）
+ *  ・v1.3.0 みんなのラジオ局の「番組表」の順番（曲・ポッドキャスト・掛け合いトーク）で流せるように
+ *           掛け合い（台本のブロック）は、みんなのラジオ局の GAS（script_tts）で声にして流す（録音にも入る）
  */
 (function () {
   const C = window.APP_CONFIG;
@@ -74,6 +76,7 @@
   const state = {
     hooks: {},
     tracks: [], byId: {}, showOrders: {}, libraries: [], podlists: [],
+    program: [], scripts: [],   // みんなのラジオ局の番組表・台本
     loaded: false,
     queue: [], idx: -1,
     playing: false, paused: false,
@@ -137,7 +140,7 @@
   function setHold() {
     const mic = state.hooks.mic;
     if (!mic) return;
-    const isPod = !!(state.cur && state.cur.kind === 'podcast');
+    const isPod = !!(state.cur && (state.cur.kind === 'podcast' || state.cur.kind === 'talk'));
     const want = isPod ? state.opts.holdPod : state.opts.hold;
     const on = !!(want && state.playing && !state.paused);
     const key = isPod ? 'pod' : 'song';
@@ -145,7 +148,7 @@
     if (on && !mic.musicHold && mic.running && !setHold.told[key]) {
       setHold.told[key] = true;
       toast(isPod
-        ? '🎙 ポッドキャストの間はマイクの聞き取り（翻訳）を止めています。話すときは ⏸ で一時停止してください'
+        ? '🎙 ポッドキャスト・掛け合いトークの間はマイクの聞き取り（翻訳）を止めています。話すときは ⏸ で一時停止してください'
         : '🎵 曲の間はマイクの聞き取り（翻訳）を止めています。話すときは ⏸ で一時停止してください');
     }
     mic.musicHold = on;
@@ -168,10 +171,81 @@
     }
     return url;
   }
-  /** 次の Drive 曲を先読み（曲間の待ち時間を減らす） */
+  /** 次の Drive 曲・掛け合いトークを先読み（曲間の待ち時間を減らす） */
   function prefetchNext() {
     const n = state.queue[state.idx + 1];
     if (n && n.source === 'drive' && n.fileId && !urlCache.has(n.fileId)) driveUrl(n.fileId).catch(() => {});
+    if (n && n.source === 'talk') talkUrl(n).catch(() => {});
+  }
+
+  /* ---------- 掛け合いトーク（みんなのラジオ局の台本ブロックを声にする） ---------- */
+  const talkCache = new Map();   // key → Promise<blobURL>
+  function talkKey(t) { return JSON.stringify([t.lines, t.cast]); }
+  function talkUrl(t) {
+    const key = talkKey(t);
+    if (talkCache.has(key)) return talkCache.get(key);
+    const p = (async () => {
+      const d = await api('script_tts', { lines: t.lines, cast: t.cast });
+      const ctx = await window.AudioKit.Audio.ensureCtx();
+      const bufs = [];
+      for (const a of (d.segments || [])) bufs.push(await segToBuffer(ctx, a));
+      if (!bufs.length) throw new Error('掛け合いの音声を作れませんでした');
+      const wav = joinToWav(bufs, (d.gapMs || 250) / 1000);
+      return URL.createObjectURL(wav);
+    })();
+    talkCache.set(key, p);
+    p.catch(() => talkCache.delete(key));
+    while (talkCache.size > 8) {
+      const [k, v] = talkCache.entries().next().value;
+      talkCache.delete(k);
+      v.then(u => { if (!(state.cur && state.cur._url === u)) URL.revokeObjectURL(u); }).catch(() => {});
+    }
+    return p;
+  }
+  /** GAS の TTS 音声（PCM L16 または音声ファイル）→ { rate, data: Float32Array（モノラル） } */
+  async function segToBuffer(ctx, a) {
+    const bytes = b64ToBytes(a.base64);
+    if (/L16|pcm/i.test(a.mimeType || '')) {
+      const n = Math.floor(bytes.length / 2);
+      const dv = new DataView(bytes.buffer, bytes.byteOffset, n * 2);
+      const data = new Float32Array(n);
+      for (let i = 0; i < n; i++) data[i] = dv.getInt16(i * 2, true) / 32768;
+      return { rate: a.sampleRate || 24000, data };
+    }
+    const buf = await ctx.decodeAudioData(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length));
+    const data = new Float32Array(buf.length);
+    for (let c = 0; c < buf.numberOfChannels; c++) {
+      const ch = buf.getChannelData(c);
+      for (let i = 0; i < ch.length; i++) data[i] += ch[i] / buf.numberOfChannels;
+    }
+    return { rate: buf.sampleRate, data };
+  }
+  /** 間をあけて1本につなぎ、WAV（16bit モノラル）にする。レートが違う区間は直線補間でそろえる */
+  function joinToWav(bufs, gapSec) {
+    const rate = bufs[0].rate;
+    const parts = bufs.map(b => {
+      if (b.rate === rate) return b.data;
+      const ratio = b.rate / rate, n = Math.floor(b.data.length / ratio), out = new Float32Array(n);
+      for (let i = 0; i < n; i++) {
+        const x = i * ratio, j = Math.floor(x), f = x - j;
+        out[i] = (b.data[j] || 0) * (1 - f) + (b.data[j + 1] || 0) * f;
+      }
+      return out;
+    });
+    const gap = Math.round(gapSec * rate);
+    const total = parts.reduce((n, p) => n + p.length, 0) + gap * (parts.length - 1);
+    const ab = new ArrayBuffer(44 + total * 2), v = new DataView(ab);
+    const str = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+    str(0, 'RIFF'); v.setUint32(4, 36 + total * 2, true); str(8, 'WAVE');
+    str(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+    str(36, 'data'); v.setUint32(40, total * 2, true);
+    let off = 44;
+    parts.forEach((p, pi) => {
+      for (let i = 0; i < p.length; i++, off += 2) v.setInt16(off, Math.max(-1, Math.min(1, p[i])) * 0x7fff, true);
+      if (pi < parts.length - 1) off += gap * 2;   // 無音（0のまま）
+    });
+    return new Blob([ab], { type: 'audio/wav' });
   }
 
   function stopEngines() {
@@ -201,6 +275,16 @@
         graphEl.src = url;
         state.route = 'graph';
         await graphEl.play();
+      } else if (t.source === 'talk') {
+        await ensureGraph();
+        renderNow('トークの音声を作っています…');
+        const url = await talkUrl(t);
+        if (seq !== playSeq) return;
+        t._url = url;
+        graphEl.crossOrigin = null;
+        graphEl.src = url;
+        state.route = 'graph';
+        await graphEl.play();
       } else if (t.source === 'url') {
         await ensureGraph();
         state.route = await playExternal(t.url, seq);
@@ -210,7 +294,7 @@
       if (seq !== playSeq) return;
       applyVolume(); setHold(); renderNow(); prefetchNext();
       if (state.route !== 'graph') toast(state.route === 'yt' ? '▶ YouTubeで再生中（録音アーカイブには入りません）' : '▶ 再生中（このURLは録音アーカイブに入りません）');
-      if (state.hooks.onTrackStart) state.hooks.onTrackStart(t, { notify: state.opts.notify });
+      if (state.hooks.onTrackStart && t.kind !== 'talk') state.hooks.onTrackStart(t, { notify: state.opts.notify });
     } catch (e) {
       if (seq !== playSeq) return;
       console.warn('[minna] 再生失敗', e);
@@ -331,7 +415,7 @@
       progress(0, 0);
       return;
     }
-    $('#minna-now-icon').textContent = t.kind === 'podcast' ? '🎙' : '🎵';
+    $('#minna-now-icon').textContent = t.kind === 'podcast' ? '🎙' : t.kind === 'talk' ? '💬' : '🎵';
     $('#minna-now-title').textContent = t.title;
     const route = state.route === 'graph' ? '⏺ 録音に入ります' : state.route ? '🔈 スピーカーのみ' : '';
     const sub = [status, t.kind === 'podcast' ? t.showName : t.artist, `${state.idx + 1}/${state.queue.length}`, route].filter(Boolean).join(' · ');
@@ -348,13 +432,61 @@
     state.tracks = r.tracks || [];
     state.byId = {}; state.tracks.forEach(t => state.byId[t.id] = t);
     state.showOrders = r.showOrders || {};
-    const [lib, pod] = await Promise.all([
+    const [lib, pod, prog, scr] = await Promise.all([
       api('libraries_list').catch(() => ({ libraries: [] })),
-      api('podlists_list').catch(() => ({ podlists: [] }))
+      api('podlists_list').catch(() => ({ podlists: [] })),
+      api('program_get').catch(() => ({ items: [] })),
+      api('scripts_list').catch(() => ({ scripts: [] }))
     ]);
     state.libraries = lib.libraries || [];
     state.podlists = pod.podlists || [];
+    state.program = prog.items || [];
+    state.scripts = scr.scripts || [];
     state.loaded = true;
+  }
+
+  /* ---------- 番組表（みんなのラジオ局の放送順） ---------- */
+  /** 「名前：セリフ」形式の台本をブロックに分ける（みんなのラジオ局と同じ規則） */
+  function parseScript(text) {
+    const blocks = [];
+    let cur = [];
+    const push = () => { if (cur.length) blocks.push({ lines: cur.slice(0, 60) }); cur = []; };
+    String(text || '').replace(/\r\n?/g, '\n').split('\n').forEach(raw => {
+      const line = raw.trim();
+      if (!line) return;
+      if (/^([-ー―─=＝]\s*){3,}$/.test(line)) { push(); return; }
+      if (/^(#|＃|\/\/)/.test(line)) return;
+      const m = line.match(/^【([^】]{1,20})】\s*[：:]?\s*(.+)$/) || line.match(/^([^：:\s「『（(]{1,20})\s*[：:]\s*(.+)$/);
+      if (m) cur.push({ speaker: m[1].trim(), text: m[2].trim() });
+      else if (cur.length) cur[cur.length - 1].text += line;
+    });
+    push();
+    return blocks;
+  }
+  /** 番組表 → 流す順番の一覧（曲・エピソードはそのまま、掛け合いはブロックごとのトーク） */
+  function programItems() {
+    const out = [];
+    state.program.forEach(it => {
+      if (it.t === 's') { const t = state.byId[it.id]; if (t) out.push(t); return; }   // 聴けない曲は飛ばす
+      if (it.t !== 'k') return;
+      const si = state.scripts.findIndex(s => s.id === it.sid);
+      if (si < 0) return;
+      const sc = state.scripts[si];
+      const bs = parseScript(sc.text);
+      (it.b < 0 ? bs.map((_, i) => i) : (bs[it.b] ? [it.b] : [])).forEach(bi => {
+        const b = bs[bi];
+        const cast = {};
+        b.lines.forEach(l => { cast[l.speaker] = (sc.cast || {})[l.speaker]; });
+        out.push({
+          id: `k:${sc.id}:${bi}`, kind: 'talk', source: 'talk',
+          title: `掛${si + 1}-${bi + 1} ${sc.title}`,
+          artist: [...new Set(b.lines.map(l => l.speaker))].join(' × '),
+          description: b.lines.map(l => l.text).join(' '),
+          lines: b.lines, cast
+        });
+      });
+    });
+    return out;
   }
 
   function sources() {
@@ -362,6 +494,7 @@
       { key: 'songs', label: '🎵 曲（すべて）' },
       { key: 'pods', label: '🎙 ポッドキャスト（すべて）' }
     ];
+    if (state.program.length) out.unshift({ key: 'program', label: `📋 番組表（みんなのラジオ局の放送順・${state.program.length}件）` });
     const shows = [...new Set(state.tracks.filter(t => t.kind === 'podcast' && t.showName).map(t => t.showName))];
     shows.forEach(s => out.push({ key: 'show:' + s, label: '🎙 番組：' + s }));
     state.libraries.forEach(l => out.push({ key: 'lib:' + l.id, label: `📚 ライブラリ：${l.name}（${l.trackIds.length}）` }));
@@ -370,6 +503,7 @@
   }
   function itemsFor(key) {
     const pick = ids => ids.map(id => state.byId[id]).filter(Boolean);
+    if (key === 'program') return programItems();
     if (key === 'songs') return state.tracks.filter(t => t.kind !== 'podcast');
     if (key === 'pods') return state.tracks.filter(t => t.kind === 'podcast');
     if (key.startsWith('show:')) {
@@ -399,12 +533,13 @@
       box.innerHTML = `<div class="empty">${state.tracks.length ? '該当する音声がありません。' : `あなたが聴ける音声がまだありません。${esc(M.NAME)}で登録するか、公開してもらってください。`}</div>`;
       return;
     }
+    const isProg = $('#minna-source').value === 'program';
     box.innerHTML = list.map((t, i) => `
       <div class="list-item minna-item ${state.cur && state.cur.id === t.id ? 'now' : ''}">
-        <span class="minna-ic">${t.kind === 'podcast' ? '🎙' : '🎵'}</span>
+        <span class="minna-ic">${t.kind === 'podcast' ? '🎙' : t.kind === 'talk' ? '💬' : '🎵'}</span>
         <div class="grow">
-          <b>${esc(t.title)}</b>
-          <div class="sub2">${esc(t.kind === 'podcast' ? (t.showName || 'ポッドキャスト') : (t.artist || ''))}${t.aiGenerated ? ' · 🤖AI' : ''}${SRC_LABEL[t.source] ? ' · ' + SRC_LABEL[t.source] : ''} · ${esc(t.ownerName || '')}</div>
+          <b>${isProg ? `<small class="hint">${i + 1}.</small> ` : ''}${esc(t.title)}</b>
+          <div class="sub2">${t.kind === 'talk' ? `掛け合いトーク · ${esc(t.artist)}` : `${esc(t.kind === 'podcast' ? (t.showName || 'ポッドキャスト') : (t.artist || ''))}${t.aiGenerated ? ' · 🤖AI' : ''}${SRC_LABEL[t.source] ? ' · ' + SRC_LABEL[t.source] : ''} · ${esc(t.ownerName || '')}`}</div>
         </div>
         <button class="btn sm primary" data-mplay="${i}" title="ここから流す">▶</button>
         <button class="btn sm" data-mq="${i}" title="再生リストの最後に追加">＋</button>
@@ -460,6 +595,8 @@
     const list = sources();
     sel.innerHTML = list.map(s => `<option value="${esc(s.key)}">${esc(s.label)}</option>`).join('');
     if (list.some(s => s.key === prev)) sel.value = prev;
+    else if (!fillSources.done && list.some(s => s.key === 'program')) sel.value = 'program';   // 最初は番組表を表示
+    fillSources.done = true;
   }
   function showApiErr(e) {
     const box = $('#minna-list');
