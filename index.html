@@ -173,6 +173,7 @@
           <div class="hint" id="pl-desc"></div>
         </div>
       </div>
+      <div class="yt-box card glass" id="yt-pub" hidden></div>
       <div class="subs glass" id="pl-subs" aria-live="polite"><div class="empty">字幕はここに表示されます。</div></div>
       <div class="dock card glass">
         <div class="listen-row">
@@ -217,6 +218,7 @@
             <label class="minna-vol" title="音量">🔊<input type="range" id="listen-vol" min="0" max="100" step="1" value="90"></label>
           </div>
           <div id="listen-state" class="vad-state"></div>
+          <div class="yt-box" id="yt-room" hidden></div>
         </div>
         <div id="talk-panel">
         <div class="meter-row">
@@ -397,6 +399,14 @@
       <label>説明<input id="edit-desc" maxlength="300"></label>
       <div class="lang-checks" id="edit-langs"></div>
 
+      <h3>📺 YouTube Live と併用（大人数向け）</h3>
+      <label>YouTube Live のURL（空欄なら表示しません）<input id="edit-youtube" maxlength="300" placeholder="https://www.youtube.com/live/xxxxxxxxxxx"></label>
+      <p class="hint">YouTube でライブ配信を始めたら「共有 → コピー」したURLを貼って <b>保存</b>。聴く画面に「📺 YouTube Liveでも配信中」が出て、そのまま見られます。<br>チャンネルのURL（youtube.com/channel/UC…）を貼っておくと、毎回貼り替えなくても配信中のライブが表示されます。※ @から始まるURLは使えません。</p>
+      <div class="ctl-row small">
+        <button class="btn sm" id="btn-obs-url" type="button">🖥 OBS用の画面URLをコピー</button>
+        <button class="btn sm ghost" id="btn-yt-guide" type="button">📖 YouTube Live のやり方</button>
+      </div>
+
       <div class="dlg-actions">
         <button class="btn danger ghost" id="btn-room-delete">番組を削除</button>
         <button class="btn" id="btn-share2">📤 共有</button>
@@ -512,6 +522,7 @@
         <button class="tab" data-guide="g3">③ 家族・友人に限定公開＆LINE共有</button>
         <button class="tab" data-guide="g4">④ みんなのラジオ局の音声を流す</button>
         <button class="tab" data-guide="g5">⑤ たくさんの人に聴いてもらう</button>
+        <button class="tab" data-guide="g6">⑥ YouTube Live と併用</button>
       </div>
       <div class="guide-pane" id="g1">
         <ol class="steps">
@@ -562,7 +573,32 @@
           <li><b>だれでも聴けるように</b>：👥 公開設定で <b>🌐 一般公開</b> を選び、📤 共有 で聴くためのリンクを LINE などで送ります。受け取った人は<b>ログインなし</b>で、リンクを開いて <b>🎧 ラジオを聴く</b> を押すだけです。</li>
           <li>音声は15秒ほど遅れて届きます。聴いている人数は「👂 ◯人」で表示されます。</li>
           <li>一般公開は、リンクを知っている人ならだれでも聴けます。個人情報や、配信してよいか分からない曲は流さないでください。</li>
+          <li>同時に聴けるのは数十人程度が目安です。もっと多くの人に届けたいときは「⑥ YouTube Live と併用」をどうぞ。</li>
         </ol>
+      </div>
+      <div class="guide-pane" id="g6" hidden>
+        <p class="hint">せかいつなぐラジオの音声と字幕を YouTube Live に流すと、何百人でも安定して聴いてもらえます（遅れは20〜30秒ほど）。PC と無料ソフト <b>OBS Studio</b> を使う方法がおすすめです。</p>
+        <h3>準備（最初の1回）</h3>
+        <ol class="steps">
+          <li>YouTube Studio で <b>ライブ配信を有効化</b>（申請から最大24時間かかります）。</li>
+          <li>PC に <b>OBS Studio</b>（obsproject.com・無料）をインストール。</li>
+          <li>OBS の「設定 → 配信」でサービス「YouTube」を選び、<b>アカウント接続</b>（またはYouTube Studioの<b>ストリームキー</b>を貼り付け）。</li>
+        </ol>
+        <h3>方法A：スマホで放送 → PCのOBSでYouTubeへ中継（一般公開の番組）</h3>
+        <ol class="steps">
+          <li>番組の 👥 公開設定で <b>🌐 一般公開</b> にし、<b>🖥 OBS用の画面URLをコピー</b> を押して PC に送ります。</li>
+          <li>OBS の「ソース ＋ → <b>ブラウザ</b>」で、URLにそのURLを貼り、幅1280・高さ720、<b>「OBSで音声を制御する」にチェック</b>。地球の背景と大きな字幕が映り、配信の音声が流れます。</li>
+          <li>OBS で <b>配信開始</b> → YouTube Studio で配信中になったら、ライブのURLを「共有 → コピー」。</li>
+          <li>せかいつなぐラジオの 👥 公開設定「YouTube Live のURL」に貼って <b>保存</b>。聴く人の画面に「📺 YouTube Liveでも配信中」が出ます。</li>
+          <li>スマホのスタジオで <b>🔴 ON AIR開始</b>（音声配信も始まる）。いつも通り話せば YouTube にも流れます。</li>
+        </ol>
+        <h3>方法B：PCでそのまま放送 → OBSでYouTubeへ（遅れが少ない・限定公開でも可）</h3>
+        <ol class="steps">
+          <li>PC のブラウザでスタジオを開き、OBS の「ソース ＋ → <b>ウィンドウキャプチャ</b>」でそのブラウザを選びます。</li>
+          <li>音声は OBS の「デスクトップ音声」と「マイク」で入ります（ヘッドホンを使うとハウリングしません）。</li>
+          <li>OBS で配信開始 → ライブのURLを公開設定に貼って保存。</li>
+        </ol>
+        <p class="hint">※ OBS用画面の末尾に <code>&amp;bg=none</code> を付けると背景が透明になり、字幕だけを自分の映像に重ねられます。<br>※ YouTube Live では、配信してよい音源だけを流してください（著作権のある曲は配信が止められることがあります）。</p>
       </div>
       <div class="dlg-actions">
         <label class="check"><input type="checkbox" id="guide-noshow"> 次回から自動で表示しない</label>

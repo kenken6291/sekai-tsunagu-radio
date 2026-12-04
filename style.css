@@ -233,3 +233,26 @@ summary { cursor: pointer; color: var(--muted); font-size: 13px; margin-bottom: 
 .vis-opt .hint { grid-column: 2; font-size: 12px; }
 #btn-stream.on { background: var(--danger); color: #fff; border: 0; }
 .dock.listen-only #talk-panel { display: none; }
+
+/* ===== v1.4.0 YouTube Live 併用・OBS用画面 ===== */
+.yt-box { margin-top: 8px; padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(239,68,68,.45); background: rgba(239,68,68,.08); }
+.yt-head { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; margin-bottom: 6px; }
+.yt-head .hint { font-size: 12px; }
+.yt-box .ctl-row { margin-bottom: 0; }
+.yt-box a.btn { text-decoration: none; color: inherit; }
+.yt-frame { position: relative; width: 100%; aspect-ratio: 16 / 9; margin-top: 8px; border-radius: 10px; overflow: hidden; background: #000; }
+.yt-frame iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+#view-listen > .yt-box { margin-bottom: 14px; }
+/* OBS用画面（?listen=番組ID&obs=1） */
+body.obs .app-header, body.obs .app-footer, body.obs .gw-hero, body.obs #view-listen .dock, body.obs #view-listen > .yt-box, body.obs #toast { display: none !important; }
+body.obs #view-listen { min-height: 100vh; }
+body.obs #view-listen .room-top { position: fixed; top: 3vh; left: 3vw; padding: 10px 18px; z-index: 6; }
+body.obs #view-listen .room-top .hint { display: none; }
+body.obs #pl-subs { position: fixed; left: 4vw; right: 4vw; bottom: 5vh; max-height: none; min-height: 0; overflow: hidden; background: transparent; border: 0; z-index: 6; }
+body.obs #pl-subs .sub { background: rgba(2,6,23,.72); }
+body.obs #pl-subs .sub .tr { font-size: clamp(26px, 4.2vw, 56px); }
+body.obs #pl-subs .sub .who { font-size: clamp(14px, 1.6vw, 22px); }
+body.obs #pl-subs .empty { display: none; }
+body.obs-clear { background: transparent !important; }
+body.obs-clear #bg-layer { display: none !important; }
+.obs-start { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: rgba(2,6,23,.75); }

@@ -1,10 +1,12 @@
 /**
  * せかいつなぐラジオ - バックエンド (Google Apps Script)
- * v1.2.0
+ * v1.3.0
  *   v1.1.0 字幕の種類に「music」（みんなのラジオ局の曲のお知らせ）を追加
  *   v1.2.0 音声配信（多くの人が同時に聴ける）：主催者の音声を数秒ごとの区切りで CacheService に置き、
  *          リスナーは listen で字幕と音声をまとめて受け取る（スプレッドシート・Drive を毎回読まないので軽い）
  *          公開範囲に「一般公開（public）」を追加：リンクを知っている人はログインなしで聴ける（発言は主催者・許可メンバーのみ）
+ *   v1.3.0 YouTube Live 併用：番組ごとに YouTube Live のURL（動画・ライブ・チャンネル）を登録 → 聴く画面に埋め込み表示
+ *          ※Rooms シートに youtubeUrl 列が無ければ、保存時に自動で追加します（setup() の再実行は不要）
  *
  * 初回セットアップ：
  *   1. スプレッドシートを新規作成 → 拡張機能 → Apps Script でこのファイルを貼り付け
@@ -18,7 +20,7 @@
  *   ※ コードを変更したら「デプロイを管理 → 編集 → バージョン：新バージョン」で再デプロイが必要
  */
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 const APP_NAME = 'せかいつなぐラジオ';
 const SESSION_TTL_SEC = 6 * 60 * 60;      // 6時間
 const MAX_FAIL = 5;                        // ログイン失敗でロック
@@ -49,7 +51,7 @@ const HEADERS = {
   Users: ['userId', 'email', 'nickname', 'passHash', 'salt', 'mustChange', 'country', 'lang',
           'createdAt', 'updatedAt', 'failCount', 'lockedUntil', 'status', 'agreedAt'],
   Rooms: ['roomId', 'ownerId', 'title', 'description', 'visibility', 'langs', 'country',
-          'createdAt', 'updatedAt', 'status', 'onAir'],
+          'createdAt', 'updatedAt', 'status', 'onAir', 'youtubeUrl'],
   RoomMembers: ['roomId', 'userId', 'nickname', 'enabled', 'addedAt'],
   Lines: ['lineId', 'roomId', 'userId', 'nickname', 'country', 'srcLang', 'srcText',
           'translationsJson', 'kind', 'createdAt'],
@@ -368,6 +370,12 @@ function updateRoom_(req, sess) {
     if (req.description != null) patch.description = clean_(req.description, 300);
     if (req.langs != null) patch.langs = cleanLangs_(req.langs);
     if (req.country != null) patch.country = clean_(req.country, 8);
+    if (req.youtubeUrl != null) {
+      const raw = String(req.youtubeUrl || '').trim();
+      if (raw && !youtubeInfo_(raw)) throw new Error('YouTube のURLを読み取れませんでした（ライブ配信・動画・チャンネルのURLを貼ってください）');
+      patch.youtubeUrl = raw ? clean_(raw, 300) : '';
+      ensureColumn_(sheet_(SH.ROOMS), 'youtubeUrl');
+    }
     updateRow_(sheet_(SH.ROOMS), f.row, patch);
     roomCacheClear_(req.roomId);
     return { room: roomOut_(Object.assign({}, f.obj, patch), sess.userId) };
@@ -636,6 +644,21 @@ function roomCached_(roomId) {
   try { c.put(key, JSON.stringify(r), 10); } catch (e) {}
   return r;
 }
+/** YouTube の URL → 埋め込み情報。ライブ・動画・ショートは動画ID、チャンネル(UC...)はそのチャンネルの配信中ライブ */
+function youtubeInfo_(url) {
+  const u = String(url || '').trim();
+  if (!u) return null;
+  let m = u.match(/(?:youtube\.com\/(?:watch\?(?:.*&)?v=|live\/|embed\/|shorts\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
+  if (m) return { type: 'video', id: m[1], watch: 'https://www.youtube.com/watch?v=' + m[1], embed: 'https://www.youtube.com/embed/' + m[1] };
+  m = u.match(/youtube\.com\/channel\/(UC[A-Za-z0-9_-]{22})/) || u.match(/^(UC[A-Za-z0-9_-]{22})$/);
+  if (m) return { type: 'channel', id: m[1], watch: 'https://www.youtube.com/channel/' + m[1] + '/live', embed: 'https://www.youtube.com/embed/live_stream?channel=' + m[1] };
+  return null;
+}
+/** 見出し行に列が無ければ右端に追加 */
+function ensureColumn_(sh, name) {
+  const h = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
+  if (h.indexOf(name) < 0) sh.getRange(1, h.length + 1).setValue(name).setFontWeight('bold').setBackground('#1e293b').setFontColor('#ffffff');
+}
 function roomCacheClear_(roomId) { CacheService.getScriptCache().remove('rm_' + roomId); }
 function parseJson_(s) { if (!s) return null; try { return JSON.parse(s); } catch (e) { return null; } }
 
@@ -860,6 +883,8 @@ function roomOut_(r, userId, nick) {
     visibility: r.visibility || 'private',
     langs: String(r.langs || 'ja,en').split(',').filter(Boolean),
     country: r.country, onAir: isTrue_(r.onAir),
+    youtubeUrl: r.youtubeUrl || '',
+    youtube: youtubeInfo_(r.youtubeUrl),
     isOwner: r.ownerId === userId,
     canPost: userId ? canPost_(r, userId) : false,
     ownerNickname: nick ? (nick[r.ownerId] || '') : '',

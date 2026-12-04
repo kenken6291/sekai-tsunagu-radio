@@ -2,6 +2,7 @@
  * app.js — 画面制御（認証 / ホーム / スタジオ / 公開設定 / 共有 / アーカイブ / 設定 / ガイド）
  * v1.2.0 みんなのラジオ局の音声を流す（js/minna.js と連携：曲名の字幕・🎧 一緒に聴く）
  * v1.3.0 音声配信（主催者の音声を多くの人へ）・🎧 ラジオの音声を聴く・一般公開（?listen=番組ID はログイン不要）
+ * v1.4.0 YouTube Live 併用（番組にライブURLを登録→聴く画面に埋め込み）・OBS用画面（?listen=番組ID&obs=1）
  */
 (function () {
   const C = window.APP_CONFIG;
@@ -307,6 +308,7 @@
       $('.dock', $('#view-room')).classList.toggle('listen-only', r.room.canPost === false);
       $('#stream-auto').checked = Settings.get().streamAuto !== false;
       state.listeners = 0; updateStreamUi(); updateListenUi();
+      renderYt($('#yt-room'), r.room.isOwner ? null : r.room, stopListening);
       $('#tts-incoming').checked = Settings.get().ttsIncoming;
       showView('room');
       updateConnections();
@@ -400,6 +402,7 @@
       state.sp.setVolume(Number($('#listen-vol').value) / 100);
       await state.sp.start();
     } catch (e) { state.sp = null; return toast('音声を再生できません：' + e.message, 'err'); }
+    closeYt($('#yt-room'));
     state.listening = true; state.after = -1; state.epoch = '';
     // 主催者の読み上げは配信の音声に入っているので、二重にならないよう自動読み上げを止める
     state.ttsBefore = $('#tts-incoming').checked;
@@ -803,6 +806,7 @@
     const r = state.room;
     $('#edit-title').value = r.title;
     $('#edit-desc').value = r.description || '';
+    $('#edit-youtube').value = r.youtubeUrl || '';
     langChecks($('#edit-langs'), r.langs);
     renderVis();
     $('#member-results').innerHTML = ''; $('#member-q').value = '';
@@ -872,7 +876,8 @@
     $('#btn-room-save').onclick = () => run(async () => {
       const langs = checkedLangs($('#edit-langs'));
       if (!langs.length) throw new Error('言語を1つ以上選んでください');
-      const r = await Gas.call('updateRoom', { roomId: state.room.roomId, title: $('#edit-title').value, description: $('#edit-desc').value, langs });
+      const r = await Gas.call('updateRoom', { roomId: state.room.roomId, title: $('#edit-title').value, description: $('#edit-desc').value, langs, youtubeUrl: $('#edit-youtube').value.trim() });
+      if ($('#edit-youtube').value.trim() && !r.room.youtube) throw new Error('サーバーが古いためYouTube LiveのURLを保存できません。GASのCode.gsを更新して再デプロイしてください');
       Object.assign(state.room, r.room); renderRoomHeader(); toast('保存しました', 'ok');
     });
     $('#btn-room-delete').onclick = () => {
@@ -883,6 +888,47 @@
       });
     };
     $('#btn-share2').onclick = openShare;
+    $('#btn-obs-url').onclick = async () => {
+      if (state.room.visibility !== 'public') {
+        toast('OBS用画面は「🌐 一般公開」の番組で使えます。限定公開のままなら、PCでスタジオ画面をOBSのウィンドウキャプチャで映してください（ガイド⑥の方法B）', 'err');
+        return;
+      }
+      const url = baseUrl() + '?listen=' + encodeURIComponent(state.room.roomId) + '&obs=1';
+      try { await navigator.clipboard.writeText(url); toast('OBS用の画面URLをコピーしました。OBSの「ブラウザ」ソースに貼ってください', 'ok'); }
+      catch (e) { prompt('OBSの「ブラウザ」ソースに貼るURL', url); }
+    };
+    $('#btn-yt-guide').onclick = () => { openDlg('#dlg-guide'); const t = $('[data-guide=g6]'); if (t) t.click(); };
+  }
+
+  /* =========================================================
+   * YouTube Live 併用（聴く画面に埋め込み）
+   * ========================================================= */
+  function renderYt(box, room, stopOurAudio) {
+    if (!box) return;
+    const y = room && room.youtube;
+    box.hidden = !y;
+    if (!y) { box.innerHTML = ''; return; }
+    box.innerHTML = `
+      <div class="yt-head">📺 <b>YouTube Live でも配信中</b><span class="hint">たくさんの人でも安定して聴けます（遅れは20〜30秒）</span></div>
+      <div class="ctl-row small">
+        <button class="btn sm accent" type="button" data-yt>▶ ここで見る</button>
+        <a class="btn sm" href="${esc(y.watch)}" target="_blank" rel="noopener">YouTubeアプリで開く</a>
+      </div>
+      <div class="yt-frame" hidden></div>`;
+    $('[data-yt]', box).onclick = () => {
+      const f = $('.yt-frame', box);
+      if (!f.hidden) return closeYt(box);
+      if (stopOurAudio) stopOurAudio();   // 二重に聞こえないよう、こちらの音声は止める
+      f.innerHTML = `<iframe src="${esc(y.embed)}${y.embed.indexOf('?') >= 0 ? '&' : '?'}autoplay=1&playsinline=1&rel=0" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen title="YouTube Live"></iframe>`;
+      f.hidden = false;
+      $('[data-yt]', box).textContent = '⏹ 閉じる';
+    };
+  }
+  function closeYt(box) {
+    if (!box) return;
+    const f = $('.yt-frame', box); if (!f || f.hidden) return;
+    f.innerHTML = ''; f.hidden = true;
+    const b = $('[data-yt]', box); if (b) b.textContent = '▶ ここで見る';
   }
 
   /* =========================================================
@@ -905,6 +951,7 @@
       : r.visibility === 'limited'
         ? '✅ 限定公開中：許可メンバーに追加された人だけが開けます。たくさんの人に聴いてほしいときは 👥 公開設定で「一般公開」にしてください。'
         : '⚠ 現在「非公開」です。送った相手が見られるよう、👥 公開設定で「限定公開」か「一般公開」にしてください。';
+    if (r.youtube) $('#share-text').value += `\n\n📺 YouTube Live でも配信中\n${r.youtube.watch}`;
     updateLineLink();
     $('#share-native').hidden = !navigator.share;
     openDlg('#dlg-share');
@@ -963,6 +1010,14 @@
 
   async function enterPublicListen(roomId) {
     pub.roomId = roomId;
+    const q = new URLSearchParams(location.search);
+    pub.obs = q.get('obs') === '1';
+    if (pub.obs) {
+      // OBS用画面：ヘッダー・操作パネルを隠し、大きな字幕＋配信音声だけを流す
+      document.body.classList.add('obs');
+      if (q.get('bg') === 'none') { document.body.classList.add('obs-clear'); document.documentElement.style.background = 'transparent'; }
+      $('#pl-subs').innerHTML = '';
+    }
     showView('listen');
     $('#pl-join').href = baseUrl();
     try {
@@ -986,8 +1041,10 @@
     $('#pl-btn').onclick = () => pub.sp ? stopPub() : startPub();
     $('#pl-vol').oninput = e => { if (pub.sp) pub.sp.setVolume(Number(e.target.value) / 100); };
     if (room.country) window.Background.show([room.country]);
+    renderYt($('#yt-pub'), room, stopPub);
     pub.since = Date.now() - 3 * 60 * 60 * 1000;
     await pubPoll();
+    if (pub.obs) startObs();
     pub.timer = setInterval(() => { if (!document.hidden || pub.sp) pubPoll(); }, C.POLL_MS);
   }
   async function startPub() {
@@ -996,10 +1053,22 @@
       pub.sp.setVolume(Number($('#pl-vol').value) / 100);
       await pub.sp.start();
     } catch (e) { pub.sp = null; return toast('音声を再生できません：' + e.message, 'err'); }
+    closeYt($('#yt-pub'));
     pub.after = -1; pub.epoch = '';
     renderPubState(); pubPoll();
   }
   function stopPub() { if (pub.sp) pub.sp.stop(); pub.sp = null; renderPubState(); }
+  /** OBS用画面：自動で聴き始める（OBSのブラウザソースは自動再生OK。普通のブラウザなら1回クリック） */
+  async function startObs() {
+    await startPub();
+    const ctx = window.AudioKit.Audio.ctx;
+    if (ctx && ctx.state === 'running') return;
+    const ov = document.createElement('div');
+    ov.className = 'obs-start';
+    ov.innerHTML = '<button class="btn primary big" type="button">🎧 クリックして音声を開始</button>';
+    document.body.appendChild(ov);
+    $('button', ov).onclick = async () => { try { await ctx.resume(); } catch (e) {} ov.remove(); };
+  }
   async function pubPoll() {
     if (pub.busy) return;
     pub.busy = true;
@@ -1039,7 +1108,7 @@
     const lang = $('#pl-lang').value;
     const box = $('#pl-subs');
     if (!pub.lines.length) { box.innerHTML = '<div class="empty">字幕はここに表示されます。</div>'; return; }
-    box.innerHTML = pub.lines.slice(-150).map(l => {
+    box.innerHTML = pub.lines.slice(pub.obs ? -3 : -150).map(l => {
       const music = musicMeta(l);
       const t = music ? l.srcText : ((l.translations && l.translations[lang]) || l.srcText);
       const time = new Date(l.createdAt).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });

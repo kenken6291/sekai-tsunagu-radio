@@ -472,9 +472,14 @@
       if (!this.decodeFailed) {
         try {
           const buf = await this.ctx.decodeAudioData(u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength));
+          this.failCount = 0;
           return this._schedule(buf);
         } catch (e) {
-          console.warn('[stream] デコード不可 → <audio>で再生', e);
+          // 1区切りだけ壊れていることもあるので、3回続けて読めない時だけ <audio> 再生に切り替える
+          this.failCount = (this.failCount || 0) + 1;
+          console.warn('[stream] デコード不可', seg.seq, u8.byteLength, e && e.message);
+          if (this.failCount < 3) return;
+          console.warn('[stream] → <audio>で再生に切り替え');
           this.decodeFailed = true;
         }
       }
