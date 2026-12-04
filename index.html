@@ -4,10 +4,17 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>せかいつなぐラジオ</title>
-  <meta name="description" content="Geminiのリアルタイム翻訳で世界の人と話し、その様子をコミュニティラジオとして家族・友人に届けるWebアプリ">
+  <meta name="description" content="眠れない深夜も、作業中のBGMにも、海外旅行気分にも。世界の人の声を翻訳字幕つきで聴けるコミュニティラジオ。Geminiのリアルタイム翻訳で世界と話し、家族・友人に届けます。">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="せかいつなぐラジオ">
+  <meta property="og:title" content="せかいつなぐラジオ｜世界の声が、あなたのBGMに。">
+  <meta property="og:description" content="眠れない深夜も、作業中も、海外旅行気分の時も。世界の人の声を翻訳字幕つきで聴けるコミュニティラジオ📻">
+  <meta property="og:url" content="https://kenken6291.github.io/sekai-tsunagu-radio/">
+  <meta name="twitter:card" content="summary">
   <meta name="theme-color" content="#020617">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🌏</text></svg>">
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="growth.css">
 </head>
 <body>
   <!-- 背景（Google Earth Studio 動画 / Driveプレビュー / Canvas地球儀） -->
@@ -31,11 +38,38 @@
       <span class="chip" id="chip-key" title="使用中のAPIキー">🔑 第1</span>
     </div>
     <nav class="header-nav">
+      <a class="icon-btn gw-head-link" href="https://kenken6291.github.io/sekai-zatsudan/?utm_source=sekai-tsunagu-radio&utm_medium=header" target="_blank" rel="noopener" title="姉妹サイト：せかいザツダン（世界の誰かと音声雑談）">🌏<span>ザツダン</span></a>
       <button class="icon-btn" id="btn-guide" title="使い方ガイド">📖<span>ガイド</span></button>
       <button class="icon-btn" id="btn-settings" title="設定">⚙<span>設定</span></button>
       <button class="icon-btn" id="btn-logout" title="ログアウト" hidden>🚪<span>退出</span></button>
     </nav>
   </header>
+
+  <!-- ===== キャッチコピー＆ユースケース（growth.js がログイン前は大きく／ホームではコンパクトに表示） ===== -->
+  <section class="gw-hero" id="gw-hero" aria-label="こんな時に聴いてください">
+    <h1 class="gw-catch">眠れない夜も、作業中も。<br><span class="gw-grad">世界の声が、あなたのBGMに。</span></h1>
+    <p class="gw-lead">世界の人の会話が、翻訳字幕つきで届くコミュニティラジオ。<br>聴くだけでも、話して配信してもOK。</p>
+    <div class="gw-now-note" id="gw-now-note">🌏 世界はいつもどこかで起きています</div>
+    <div class="gw-cases">
+      <div class="gw-case" data-mood="night"><span class="gw-ci">🌙</span><b>眠れない深夜に</b><small>地球の反対側は朝。<br>知らない国の声に耳をすます</small></div>
+      <div class="gw-case" data-mood="work"><span class="gw-ci">💻</span><b>作業中のBGMに</b><small>流しっぱなしでOK。<br>字幕は気になった時だけ</small></div>
+      <div class="gw-case" data-mood="travel"><span class="gw-ci">✈️</span><b>海外旅行気分に</b><small>家にいながら<br>世界の街角の会話を</small></div>
+      <div class="gw-case" data-mood="family"><span class="gw-ci">👪</span><b>離れた家族と</b><small>海外の友人との会話を<br>家族にラジオで届ける</small></div>
+    </div>
+    <div class="gw-clock" id="gw-clock" aria-label="世界の時刻"></div>
+    <div class="gw-hero-actions">
+      <button class="gw-x" type="button" data-gw-x="app"><span class="gw-xlogo">𝕏</span> このラジオを紹介する</button>
+    </div>
+    <a class="gw-cross" href="https://kenken6291.github.io/sekai-zatsudan/?utm_source=sekai-tsunagu-radio&utm_medium=hero" target="_blank" rel="noopener">
+      <span class="gw-cross-icon">🌏</span>
+      <span class="gw-cross-body">
+        <span class="gw-cross-label">姉妹サイト</span>
+        <span class="gw-cross-title">聴くだけじゃ物足りなくなったら「せかいザツダン」</span>
+        <span class="gw-cross-desc">テーマを選ぶだけで、世界の誰かと母国語のまま音声雑談。AIが同時通訳します。</span>
+      </span>
+      <span class="gw-cross-go">話してみる →</span>
+    </a>
+  </section>
 
   <main id="app">
     <!-- ===== 認証 ===== -->
@@ -139,6 +173,7 @@
           </div>
         </div>
         <div class="room-actions">
+          <button class="gw-x gw-sm" type="button" data-gw-x="room" title="聴いている番組と国をXでシェア"><span class="gw-xlogo">𝕏</span> シェア</button>
           <button class="btn" id="btn-share">📤 共有</button>
           <button class="btn" id="btn-manage" hidden>👥 公開設定</button>
           <button class="btn" id="btn-archives">🗂 アーカイブ</button>
@@ -201,7 +236,23 @@
   <footer class="app-footer">
     <span>せかいつなぐラジオ <b id="footer-version">v1.0.0</b></span>
     <button class="link" id="link-terms-footer">利用規約・免責事項</button>
+    · <a class="gw-foot-link" href="https://kenken6291.github.io/sekai-zatsudan/?utm_source=sekai-tsunagu-radio&utm_medium=footer" target="_blank" rel="noopener">🌏 姉妹サイト：せかいザツダン</a>
   </footer>
+
+  <!-- ===== 利用後カード（番組を1分以上聴いて戻った時に表示） ===== -->
+  <div class="gw-after" id="gw-after" hidden role="dialog" aria-label="聴いた番組をシェア">
+    <button class="gw-after-close" id="gw-after-close" aria-label="閉じる">✕</button>
+    <h3>📻 おつかれさまでした！</h3>
+    <p id="gw-after-text"></p>
+    <button class="gw-x" type="button" id="gw-after-x"><span class="gw-xlogo">𝕏</span> 聴いた番組をシェア</button>
+    <a class="gw-cross" href="https://kenken6291.github.io/sekai-zatsudan/?utm_source=sekai-tsunagu-radio&utm_medium=after_session" target="_blank" rel="noopener">
+      <span class="gw-cross-icon">🌏</span>
+      <span class="gw-cross-body">
+        <span class="gw-cross-title">次は、あなたが世界と話してみませんか？</span>
+        <span class="gw-cross-desc">せかいザツダン：母国語のままで世界の誰かと音声雑談</span>
+      </span>
+    </a>
+  </div>
 
   <!-- ===== モーダル：設定 ===== -->
   <dialog id="dlg-settings" class="dlg">
@@ -304,6 +355,7 @@
         <a class="btn line" id="share-line" target="_blank" rel="noopener">LINEで送る</a>
         <button class="btn" id="share-native">その他のアプリ</button>
         <button class="btn" id="share-copy">リンクをコピー</button>
+        <button class="gw-x" type="button" data-gw-x="room"><span class="gw-xlogo">𝕏</span> Xでシェア</button>
       </div>
       <div class="dlg-actions"><button class="btn ghost" data-close>閉じる</button></div>
     </div>
@@ -397,5 +449,6 @@
   <script src="js/audio.js"></script>
   <script src="js/globe.js"></script>
   <script src="js/app.js"></script>
+  <script src="growth.js" data-site="radio"></script>
 </body>
 </html>

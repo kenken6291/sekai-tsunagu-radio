@@ -1,0 +1,67 @@
+/* growth.css — 広める仕組み（相互リンク / Xシェア / ユースケース）共通スタイル */
+.gw-hero, .gw-after, .gw-cross, .gw-x { --gw-pri: var(--pri, #38bdf8); --gw-pri2: var(--pri2, #6366f1); --gw-muted: var(--muted, #94a3b8); --gw-line: var(--line, rgba(148,163,184,.22)); }
+
+/* ===== ヒーロー（キャッチコピー） ===== */
+.gw-hero { position: relative; z-index: 5; max-width: 960px; margin: 18px auto 8px; padding: 0 16px; text-align: center; color: var(--text, #e2e8f0); }
+.gw-catch { font-size: clamp(1.7rem, 5.4vw, 3rem); font-weight: 800; line-height: 1.28; margin: 0 0 10px; letter-spacing: .01em; text-shadow: 0 4px 24px rgba(0,0,0,.55); }
+.gw-catch .gw-grad { background: linear-gradient(90deg, var(--gw-pri), var(--gw-pri2), #f472b6); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.gw-lead { font-size: clamp(.95rem, 2.4vw, 1.1rem); color: var(--gw-muted); margin: 0 auto 16px; max-width: 640px; line-height: 1.7; }
+.gw-now-note { display: inline-block; font-size: .9rem; font-weight: 700; padding: 6px 14px; border-radius: 999px; background: rgba(250,204,21,.14); border: 1px solid rgba(250,204,21,.4); color: #fde68a; margin-bottom: 14px; }
+
+.gw-cases { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 0 auto 14px; }
+.gw-case { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 14px 10px; border-radius: 16px; background: rgba(15,23,42,.62); border: 1px solid var(--gw-line); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); transition: transform .2s, border-color .2s, box-shadow .2s; color: inherit; font: inherit; }
+.gw-case .gw-ci { font-size: 1.9rem; line-height: 1; }
+.gw-case b { font-size: 1rem; }
+.gw-case small { font-size: .78rem; color: var(--gw-muted); line-height: 1.45; }
+.gw-case.gw-now { border-color: #facc15; box-shadow: 0 0 0 2px rgba(250,204,21,.35), 0 8px 30px rgba(250,204,21,.18); transform: translateY(-2px); }
+.gw-case.gw-now::before { content: 'いまのあなたに'; font-size: .66rem; font-weight: 700; color: #1e1b4b; background: #facc15; border-radius: 999px; padding: 1px 8px; margin-bottom: 2px; }
+.gw-case[data-theme] { cursor: pointer; }
+
+.gw-clock { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 14px; font-size: .8rem; color: var(--gw-muted); margin-bottom: 12px; }
+.gw-clock b { color: var(--text, #e2e8f0); font-variant-numeric: tabular-nums; }
+
+.gw-hero-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-bottom: 6px; }
+
+/* ホーム画面ではコンパクトに */
+.gw-hero.gw-compact { margin-top: 10px; }
+.gw-hero.gw-compact .gw-catch { font-size: clamp(1.15rem, 3.4vw, 1.6rem); margin-bottom: 8px; }
+.gw-hero.gw-compact .gw-cross-desc, .gw-hero.gw-compact .gw-lead, .gw-hero.gw-compact .gw-clock, .gw-hero.gw-compact .gw-hero-actions { display: none; }
+.gw-hero.gw-compact .gw-now-note { margin-bottom: 10px; font-size: .82rem; }
+.gw-hero.gw-compact .gw-case { flex-direction: row; justify-content: center; padding: 8px 10px; gap: 6px; }
+.gw-hero.gw-compact .gw-case .gw-ci { font-size: 1.2rem; }
+.gw-hero.gw-compact .gw-case small, .gw-hero.gw-compact .gw-case.gw-now::before { display: none; }
+
+/* ===== 相互リンク（姉妹サイト） ===== */
+.gw-cross { display: flex; align-items: center; gap: 14px; text-align: left; text-decoration: none; color: inherit; margin: 12px auto 0; max-width: 640px; padding: 12px 16px; border-radius: 16px; border: 1px solid rgba(244,114,182,.45); background: linear-gradient(120deg, rgba(99,102,241,.25), rgba(244,114,182,.18)); transition: transform .2s, box-shadow .2s; }
+.gw-cross:hover { transform: translateY(-2px); box-shadow: 0 10px 30px rgba(244,114,182,.2); }
+.gw-cross-icon { font-size: 2rem; flex: none; }
+.gw-cross-body { flex: 1; min-width: 0; }
+.gw-cross-body > span { display: block; }
+.gw-cross-label { font-size: .7rem; color: #f9a8d4; font-weight: 700; letter-spacing: .05em; }
+.gw-cross-title { font-weight: 800; font-size: 1rem; }
+.gw-cross-desc { font-size: .8rem; color: var(--gw-muted); line-height: 1.5; }
+.gw-cross-go { flex: none; font-weight: 700; font-size: .85rem; color: #f9a8d4; white-space: nowrap; }
+.gw-foot-link { color: #f9a8d4; text-decoration: none; font-weight: 700; }
+.gw-foot-link:hover { text-decoration: underline; }
+a.gw-head-link { text-decoration: none; color: inherit; }
+
+/* ===== Xシェアボタン ===== */
+.gw-x { display: inline-flex; align-items: center; gap: 6px; padding: 9px 16px; border-radius: 999px; border: 1px solid rgba(255,255,255,.25); background: #000; color: #fff; font: inherit; font-weight: 700; font-size: .9rem; cursor: pointer; text-decoration: none; line-height: 1.2; transition: background .2s; }
+.gw-x:hover { background: #1f2937; }
+.gw-x .gw-xlogo { font-weight: 900; font-size: 1.05em; }
+.gw-x.gw-sm { padding: 6px 12px; font-size: .82rem; }
+
+/* ===== 利用後カード ===== */
+.gw-after { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 1000; width: min(520px, calc(100% - 24px)); padding: 18px 18px 14px; border-radius: 20px; background: rgba(15,23,42,.96); border: 1px solid var(--gw-line); box-shadow: 0 20px 60px rgba(0,0,0,.6); color: var(--text, #e2e8f0); animation: gwUp .35s ease; }
+.gw-after h3 { margin: 0 0 4px; font-size: 1.1rem; }
+.gw-after p { margin: 0 0 12px; color: var(--gw-muted); font-size: .9rem; }
+.gw-after .gw-cross { margin: 10px 0 0; max-width: none; }
+.gw-after-close { position: absolute; top: 8px; right: 10px; background: none; border: 0; color: var(--gw-muted); font-size: 1.1rem; cursor: pointer; }
+@keyframes gwUp { from { opacity: 0; transform: translate(-50%, 20px); } to { opacity: 1; transform: translate(-50%, 0); } }
+
+[hidden].gw-hero, [hidden].gw-after { display: none !important; }
+
+@media (max-width: 720px) {
+  .gw-cases { grid-template-columns: repeat(2, 1fr); }
+  .gw-cross-go { display: none; }
+}
