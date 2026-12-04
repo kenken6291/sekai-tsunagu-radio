@@ -2,6 +2,7 @@
  * app.js — 画面制御（認証 / ホーム / スタジオ / 公開設定 / 共有 / アーカイブ / 設定 / ガイド）
  * v1.2.0 みんなのラジオ局の音声を流す（js/minna.js と連携：曲名の字幕・🎧 一緒に聴く）
  * v1.3.0 音声配信（主催者の音声を多くの人へ）・🎧 ラジオの音声を聴く・一般公開（?listen=番組ID はログイン不要）
+ * v1.5.0 SNS共有（Facebook / X / Threads / Instagram / Bluesky / LinkedIn / メール / SMS）・聴く画面からもシェア
  * v1.4.0 YouTube Live 併用（番組にライブURLを登録→聴く画面に埋め込み）・OBS用画面（?listen=番組ID&obs=1）
  */
 (function () {
@@ -665,7 +666,7 @@
       Settings.save({ vad: Object.assign({}, Settings.get().vad, { silenceMs: Number(sl.value) }) });
     };
     $('#tts-incoming').onchange = e => Settings.save({ ttsIncoming: e.target.checked });
-    $('#btn-share').onclick = openShare;
+    $('#btn-share').onclick = () => openShare(state.room);
     $('#btn-manage').onclick = openManage;
     $('#btn-archives').onclick = openArchives;
 
@@ -887,7 +888,7 @@
         closeDlg('#dlg-manage'); leaveRoom(); enterHome(); toast('削除しました', 'ok');
       });
     };
-    $('#btn-share2').onclick = openShare;
+    $('#btn-share2').onclick = () => openShare(state.room);
     $('#btn-obs-url').onclick = async () => {
       if (state.room.visibility !== 'public') {
         toast('OBS用画面は「🌐 一般公開」の番組で使えます。限定公開のままなら、PCでスタジオ画面をOBSのウィンドウキャプチャで映してください（ガイド⑥の方法B）', 'err');
@@ -932,24 +933,26 @@
   }
 
   /* =========================================================
-   * 共有（LINE / Web Share / コピー）
+   * 共有（LINE / Facebook / X / Threads / Instagram / Bluesky / LinkedIn / メール / SMS / その他 / コピー）
    * ========================================================= */
   function baseUrl() { return (C.PUBLIC_URL || (location.origin + location.pathname)).replace(/index\.html$/, ''); }
-  function roomUrl() {
+  function shareUrlFor(room) {
     // 一般公開はログイン不要の「聴く」ページ、それ以外はログインして開く番組ページ
-    const key = state.room.visibility === 'public' ? 'listen' : 'room';
-    return baseUrl() + '?' + key + '=' + encodeURIComponent(state.room.roomId);
+    const key = room.visibility === 'public' ? 'listen' : 'room';
+    return baseUrl() + '?' + key + '=' + encodeURIComponent(room.roomId);
   }
-  function openShare() {
-    const r = state.room;
-    const url = roomUrl();
+  function roomUrl() { return shareUrlFor(state.room); }
+  let shareRoom = null;
+  function openShare(room) {
+    const r = shareRoom = (room && room.roomId) ? room : state.room;
+    const url = shareUrlFor(r);
     $('#share-text').value = r.visibility === 'public'
       ? `📻「${r.title}」を配信中です！\n世界の人との会話を、翻訳字幕つきのラジオで聴けます。\n▼ログインなしで聴けます（開いて「🎧 ラジオを聴く」を押すだけ）\n${url}`
       : `📻「${r.title}」を配信中です！\n世界の人との会話を、翻訳字幕つきで聞けます。\n▼視聴はこちら（ログインが必要です）\n${url}`;
     $('#share-warn').textContent = r.visibility === 'public'
-      ? '🌐 一般公開中：リンクを知っている人ならだれでも、ログインなしで聴けます。'
+      ? '🌐 一般公開中：リンクを知っている人ならだれでも、ログインなしで聴けます。SNSでの共有に向いています。'
       : r.visibility === 'limited'
-        ? '✅ 限定公開中：許可メンバーに追加された人だけが開けます。たくさんの人に聴いてほしいときは 👥 公開設定で「一般公開」にしてください。'
+        ? '✅ 限定公開中：許可メンバーに追加された人だけが開けます。SNSで広く知らせたいときは 👥 公開設定で「一般公開」にしてください。'
         : '⚠ 現在「非公開」です。送った相手が見られるよう、👥 公開設定で「限定公開」か「一般公開」にしてください。';
     if (r.youtube) $('#share-text').value += `\n\n📺 YouTube Live でも配信中\n${r.youtube.watch}`;
     updateLineLink();
@@ -957,14 +960,77 @@
     openDlg('#dlg-share');
   }
   function updateLineLink() { $('#share-line').href = 'https://line.me/R/msg/text/?' + encodeURIComponent($('#share-text').value); }
+
+  const tags = () => (C.SHARE_HASHTAGS || []).filter(Boolean);
+  /** X・Threads・Bluesky 用の短い文（文字数制限に収める） */
+  function shortShareText(r, url) {
+    const tag = tags().map(t => '#' + t).join(' ');
+    const lead = r.visibility === 'public' ? 'ログインなしで聴けます🎧' : '';
+    const title = r.title.length > 40 ? r.title.slice(0, 39) + '…' : r.title;
+    return [`📻「${title}」配信中！世界の人との会話を翻訳字幕つきのラジオで。${lead}`, tag, url].filter(Boolean).join('\n');
+  }
+  async function copyText(t) {
+    try { await navigator.clipboard.writeText(t); return true; }
+    catch (e) {
+      const ta = document.createElement('textarea'); ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      let ok = false; try { ok = document.execCommand('copy'); } catch (e2) {}
+      ta.remove(); return ok;
+    }
+  }
+  function openWin(u) {
+    const w = window.open(u, '_blank');          // 'noopener' を付けると戻り値が null になるため、開いた後で切り離す
+    if (w) { try { w.opener = null; } catch (e) {} } else location.href = u;   // ポップアップブロック時は同じタブで開く
+  }
+
+  async function shareTo(sns) {
+    const r = shareRoom || state.room || pub.room;
+    if (!r) return;
+    const url = shareUrlFor(r);
+    const full = $('#share-text').value;
+    const short = shortShareText(r, url);
+    const E = encodeURIComponent;
+    switch (sns) {
+      case 'facebook':
+        if (await copyText(full)) toast('本文をコピーしました。Facebookの投稿欄に貼り付けてください', 'ok');
+        return openWin('https://www.facebook.com/sharer/sharer.php?u=' + E(url));
+      case 'x':
+        return openWin('https://twitter.com/intent/tweet?text=' + E(short));
+      case 'threads':
+        return openWin('https://www.threads.net/intent/post?text=' + E(short));
+      case 'bluesky':
+        return openWin('https://bsky.app/intent/compose?text=' + E(short));
+      case 'linkedin':
+        if (await copyText(full)) toast('本文をコピーしました。LinkedInの投稿欄に貼り付けてください', 'ok');
+        return openWin('https://www.linkedin.com/sharing/share-offsite/?url=' + E(url));
+      case 'instagram':
+        // Instagram はWebから投稿文を渡せない → スマホは共有メニュー（ストーリーズ・DM）、PCは本文コピー＋Instagramを開く
+        if (navigator.share && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) {
+          try { await navigator.share({ title: r.title, text: full, url }); } catch (e) {}
+          return;
+        }
+        if (await copyText(full)) toast('本文をコピーしました。Instagramの投稿・ストーリーズ・DMに貼り付けてください', 'ok');
+        return openWin('https://www.instagram.com/');
+      case 'mail':
+        location.href = 'mailto:?subject=' + E(`📻「${r.title}」を配信中です`) + '&body=' + E(full);
+        return;
+      case 'sms':
+        location.href = (/iPhone|iPad|iPod|Macintosh/i.test(navigator.userAgent) ? 'sms:&body=' : 'sms:?body=') + E(full);
+        return;
+    }
+  }
+
   function bindShare() {
     $('#share-text').addEventListener('input', updateLineLink);
+    $$('[data-sns]').forEach(b => b.onclick = () => shareTo(b.dataset.sns));
     $('#share-native').onclick = async () => {
-      try { await navigator.share({ title: state.room.title, text: $('#share-text').value }); } catch (e) {}
+      const r = shareRoom || state.room;
+      try { await navigator.share({ title: r.title, text: $('#share-text').value }); } catch (e) {}
     };
     $('#share-copy').onclick = async () => {
-      try { await navigator.clipboard.writeText(roomUrl()); toast('リンクをコピーしました', 'ok'); }
-      catch (e) { prompt('このリンクをコピーしてください', roomUrl()); }
+      const u = shareUrlFor(shareRoom || state.room);
+      if (await copyText(u)) toast('リンクをコピーしました', 'ok');
+      else prompt('このリンクをコピーしてください', u);
     };
   }
 
@@ -1039,6 +1105,7 @@
     sel.value = langs.includes(Settings.get().myLang) ? Settings.get().myLang : langs[0];
     sel.onchange = () => { Settings.save({ myLang: sel.value }); renderPubLines(); };
     $('#pl-btn').onclick = () => pub.sp ? stopPub() : startPub();
+    $('#pl-share').onclick = () => openShare(pub.room);
     $('#pl-vol').oninput = e => { if (pub.sp) pub.sp.setVolume(Number(e.target.value) / 100); };
     if (room.country) window.Background.show([room.country]);
     renderYt($('#yt-pub'), room, stopPub);

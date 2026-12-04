@@ -5,10 +5,13 @@
  */
 window.APP_CONFIG = {
   APP_NAME: 'せかいつなぐラジオ',
-  VERSION: 'v1.4.1',
+  VERSION: 'v1.5.0',
 
   // GAS ウェブアプリURL（https://script.google.com/macros/s/xxxx/exec）
   GAS_URL: 'https://script.google.com/macros/s/AKfycbyvP5aMvll0-0wVq6qzE1ydyxN8DMqaBEIQcLd9cUR8H00_Gauo9zDVDZL88HAXWMg3/exec',
+
+  // SNS共有に付けるハッシュタグ（# は不要。空にすると付けません）
+  SHARE_HASHTAGS: ['せかいつなぐラジオ'],
 
   // 公開URL（LINE共有リンクの組み立てに使用。空なら現在のURLを自動使用）
   PUBLIC_URL: 'https://kenken6291.github.io/sekai-tsunagu-radio/',

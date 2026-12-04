@@ -183,6 +183,7 @@
         <div id="pl-state" class="vad-state">▶ を押すと、いま配信中の音声が流れます</div>
         <div class="ctl-row small">
           <label>字幕の言語 <select id="pl-lang"></select></label>
+          <button class="btn sm" id="pl-share" type="button">📤 この番組をシェア</button>
         </div>
         <p class="hint">ログインなしで聴けます。音声は放送より15秒ほど遅れて届きます。番組に参加して話すには <a class="link" id="pl-join" href="./">会員登録・ログイン</a> し、主催者に許可メンバーへ追加してもらってください。</p>
       </div>
@@ -422,12 +423,20 @@
       <h2>📤 番組を共有</h2>
       <p class="hint" id="share-warn"></p>
       <label>招待メッセージ<textarea id="share-text" rows="4"></textarea></label>
-      <div class="share-btns">
-        <a class="btn line" id="share-line" target="_blank" rel="noopener">LINEで送る</a>
-        <button class="btn" id="share-native">その他のアプリ</button>
-        <button class="btn" id="share-copy">リンクをコピー</button>
-        <button class="gw-x" type="button" data-gw-x="room"><span class="gw-xlogo">𝕏</span> Xでシェア</button>
+      <div class="sns-grid">
+        <a class="sns sns-line" id="share-line" target="_blank" rel="noopener"><i>LINE</i>LINE</a>
+        <button class="sns sns-fb" type="button" data-sns="facebook"><i>f</i>Facebook</button>
+        <button class="sns sns-x" type="button" data-sns="x"><i>𝕏</i>X</button>
+        <button class="sns sns-th" type="button" data-sns="threads"><i>@</i>Threads</button>
+        <button class="sns sns-ig" type="button" data-sns="instagram"><i>◎</i>Instagram</button>
+        <button class="sns sns-bs" type="button" data-sns="bluesky"><i>🦋</i>Bluesky</button>
+        <button class="sns sns-li" type="button" data-sns="linkedin"><i>in</i>LinkedIn</button>
+        <button class="sns sns-mail" type="button" data-sns="mail"><i>✉</i>メール</button>
+        <button class="sns sns-sms" type="button" data-sns="sms"><i>💬</i>SMS</button>
+        <button class="sns sns-more" type="button" id="share-native"><i>⋯</i>その他のアプリ</button>
+        <button class="sns sns-copy" type="button" id="share-copy"><i>🔗</i>リンクをコピー</button>
       </div>
+      <p class="hint">※ Facebook・Instagram・LinkedIn は投稿文を自動で入れられないため、押すと<b>本文をコピー</b>してから開きます。投稿画面で「貼り付け」してください。<br>※ Instagram はスマホでは「その他のアプリ」と同じ共有メニューが開くので、ストーリーズやDMを選べます。</p>
       <div class="dlg-actions"><button class="btn ghost" data-close>閉じる</button></div>
     </div>
   </dialog>

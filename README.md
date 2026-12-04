@@ -1,4 +1,4 @@
-# 🌏📻 せかいつなぐラジオ v1.4.0
+# 🌏📻 せかいつなぐラジオ v1.5.0
 
 Gemini 4 / Gemini 4 Live / Gemini 4 Live Translate を使って世界の人とリアルタイム翻訳で話し、その様子を **家族・友人限定のコミュニティラジオ** として配信・アーカイブできるWebアプリです。
 
@@ -302,3 +302,20 @@ GAS の音声配信は同時に数十人程度が目安です。それ以上の�
 ### 更新手順
 1. GitHub に `index.html` / `style.css` / `config.js` / `js/app.js` / `js/audio.js` / `README.md` を上書き。
 2. GAS の `Code.gs` を差し替え →「新バージョン」で再デプロイ（Rooms シートの youtubeUrl 列は保存時に自動で追加されます）。
+
+---
+
+## 10. SNSで共有（v1.5.0）
+
+📤 共有ダイアログから、LINE・Facebook・X・Threads・Instagram・Bluesky・LinkedIn・メール・SMS・その他のアプリ（スマホの共有メニュー）・リンクのコピーで共有できます。一般公開の「聴く」ページにも **📤 この番組をシェア** ボタンを付けました（聴いた人がそのまま広められます）。
+
+| SNS | 動き |
+|---|---|
+| X / Threads / Bluesky | 文字数に収まる短い文（番組名・ハッシュタグ・リンク）を入れた投稿画面を開く |
+| Facebook / LinkedIn | リンクを入れた投稿画面を開く（本文は自動で入れられないため、先にコピーしておき貼り付け） |
+| Instagram | スマホ：共有メニュー（ストーリーズ・DM）／PC：本文をコピーして Instagram を開く |
+| LINE / メール / SMS | 招待メッセージ全文で送信画面を開く |
+
+- 共有されるリンクは、一般公開なら `?listen=番組ID`（ログイン不要）、限定公開なら `?room=番組ID`（ログイン必要）。
+- ハッシュタグは config.js の `SHARE_HASHTAGS` で変更できます。
+- 更新は `index.html` / `style.css` / `config.js` / `js/app.js` の上書きだけ（GASの更新は不要）。

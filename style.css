@@ -268,3 +268,17 @@ body.obs-clear #bg-layer { display: none !important; }
   #view-room .dock { grid-column: 2; grid-row: 2; position: sticky; top: 84px; bottom: auto; max-height: calc(100vh - 210px); min-height: 360px; overflow-y: auto; }
   #view-room .minna-now { flex-basis: 100%; }
 }
+
+/* ===== v1.5.0 SNSで共有 ===== */
+.sns-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 8px; margin: 4px 0 8px; }
+.sns { display: flex; align-items: center; gap: 8px; padding: 9px 10px; border-radius: 11px; border: 1px solid var(--line); background: rgba(2,6,23,.5); color: var(--text); font-size: 14px; font-weight: 700; cursor: pointer; text-decoration: none; font-family: inherit; white-space: nowrap; }
+.sns:hover { filter: brightness(1.15); }
+.sns i { font-style: normal; display: inline-grid; place-items: center; min-width: 26px; height: 26px; padding: 0 4px; border-radius: 7px; font-size: 13px; font-weight: 800; color: #fff; background: #334155; }
+.sns-line i { background: #06c755; font-size: 9px; }
+.sns-fb i { background: #1877f2; font-family: Arial, sans-serif; font-size: 17px; }
+.sns-x i { background: #000; border: 1px solid #444; }
+.sns-th i { background: #000; border: 1px solid #444; }
+.sns-ig i { background: radial-gradient(circle at 30% 107%, #fdf497 0%, #fd5949 45%, #d6249f 60%, #285AEB 90%); }
+.sns-bs i { background: #1185fe; }
+.sns-li i { background: #0a66c2; font-family: Arial, sans-serif; }
+.sns-mail i, .sns-sms i, .sns-more i, .sns-copy i { background: #475569; }
