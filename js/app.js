@@ -8,6 +8,7 @@
  * v1.8.0 背景映像（bgv.html v1.1.0）に実写風の動画シーン6つを追加（Gemini/Veo の mp4 を assets/bgv/ に置く）
  * v1.9.0 みんなのラジオ局の番組表・再生リストを最後まで流したら、最初から再スタートして繰り返す（🔁 リピート）
  * v1.10.0 雑音対策（js/audio.js）：音割れ防止のリミッター・配信音質アップ（モノラル48kbps）・区切りの境目のプツッ音をなくす
+ * v1.11.0 背景映像（bgv.html v1.2.0）の右下に「せかいつなぐラジオ（World Connect Radio）」と QR コード（assets/qr.png）を表示
  */
 (function () {
   const C = window.APP_CONFIG;

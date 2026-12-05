@@ -5,22 +5,24 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>せかいつなぐラジオ BGV（OBS用の背景映像）</title>
 <!--
-  bgv.html — OBS で流す背景映像（BGV）v1.1.0
+  bgv.html — OBS で流す背景映像（BGV）v1.2.0
   ・6つのシーン：レコード／焚き火／夕焼けの湖／雨の夜の窓／月夜の海／オーロラ
   ・実写風の動画シーン（Gemini/Veo で作った mp4 を assets/bgv/ に置く）：
       森の木漏れ日 forest.mp4 ／ 波打ち際 beach.mp4 ／ 渓流 stream.mp4 ／
       雪の夜 snow.mp4 ／ 桜 sakura.mp4 ／ 星空の山 stars.mp4
     8秒ほどの短い動画でも、2枚を重ねて溶かしながら繰り返すので継ぎ目が目立ちません。
     ファイルがまだ無いシーンのボタンは薄く表示され、自動切替でも飛ばします。
+  ・v1.2.0 右下に「せかいつなぐラジオ（World Connect Radio）」と QR コード（assets/qr.png）を表示
   ・ブラウザの中でずっと動き続けるので、継ぎ目なし・ファイル容量ゼロ
   ・OBS「ウィンドウキャプチャ」または「ブラウザ」ソースで使用
-  操作：数字キー 1〜6 でシーン切替／C 自動切替／T 文字の表示／F 全画面／H メニュー
+  操作：数字キー 1〜9・0 でシーン切替／C 自動切替／T 文字の表示／Q QRコードの表示／F 全画面／H メニュー
   URL例：bgv.html?scene=fire&title=みんなのラジオ&ui=0&cycle=300
     scene = record | fire | lake | rain | ocean | aurora | forest | beach | stream | snow | sakura | stars
     title = 画面左上に出す番組名（省略で非表示）
     clock = 1 で時計を表示
     ui    = 0 でメニューを最初から隠す（マウスを動かすと出ます）
     cycle = 秒数（指定すると、その間隔でシーンを順番に切り替え）
+    qr    = 0 で右下の局名と QR コードを隠す
 -->
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-family: "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic", Meiryo, sans-serif; }
@@ -39,6 +41,13 @@
   #menu .sep { width: 1px; background: rgba(255,255,255,.2); margin: 0 4px; }
   #menu .hint { width: 100%; text-align: center; font-size: 12px; opacity: .7; }
   body.nocursor { cursor: none; }
+  #qrbox { position: fixed; right: 2.5vw; bottom: 3vh; display: flex; align-items: center; gap: 1.1vh; padding: 1.1vh 1.4vh 1.1vh 1.8vh; border-radius: 1.6vh; background: rgba(10,15,30,.62); backdrop-filter: blur(6px); border: 1px solid rgba(255,255,255,.18); color: #fff; pointer-events: none; box-shadow: 0 6px 24px rgba(0,0,0,.35); }
+  #qrbox[hidden] { display: none; }
+  #qrbox .qr-name { text-align: right; line-height: 1.35; text-shadow: 0 2px 8px rgba(0,0,0,.6); }
+  #qrbox .qr-ja { font-weight: 800; font-size: clamp(14px, 2.3vh, 34px); letter-spacing: .04em; }
+  #qrbox .qr-en { font-size: clamp(11px, 1.6vh, 24px); opacity: .85; letter-spacing: .06em; }
+  #qrbox .qr-hint { font-size: clamp(10px, 1.3vh, 19px); opacity: .7; margin-top: .3em; }
+  #qrbox img { width: clamp(72px, 13vh, 200px); height: auto; aspect-ratio: 1; display: block; background: #fff; padding: .7vh; border-radius: 1vh; image-rendering: pixelated; }
   .bgvid { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 1.5s linear; pointer-events: none; background: #000; }
   .bgvid.show { opacity: 1; }
   #vmsg { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; color: #cbd5e1; font-size: clamp(14px, 1.6vw, 22px); line-height: 1.8; pointer-events: none; }
@@ -51,6 +60,14 @@
 <video class="bgvid" id="va" muted playsinline preload="auto"></video>
 <video class="bgvid" id="vb" muted playsinline preload="auto"></video>
 <div id="vmsg" hidden></div>
+<div id="qrbox">
+  <div class="qr-name">
+    <div class="qr-ja">せかいつなぐラジオ</div>
+    <div class="qr-en">World Connect Radio</div>
+    <div class="qr-hint">📱 スマホで読み取って聴く</div>
+  </div>
+  <img src="assets/qr.png" alt="せかいつなぐラジオ QRコード">
+</div>
 <div id="fade"></div>
 <div id="overlay" hidden>
   <div class="onair">ON AIR</div>
@@ -74,8 +91,9 @@
   <span class="sep"></span>
   <button id="b-cycle" title="5分ごとに順番に切り替え">🔁 自動切替</button>
   <button id="b-text" title="ON AIR・番組名・時計">🅃 文字</button>
+  <button id="b-qr" title="右下の局名とQRコード（Q）">▣ QR</button>
   <button id="b-full" title="全画面（F）">⛶ 全画面</button>
-  <div class="hint">数字キー 1〜9・0：シーン（下の段は実写風の動画） ／ C：自動切替 ／ T：文字 ／ F：全画面 ／ H：このメニュー（マウスを止めると自動で消えます）</div>
+  <div class="hint">数字キー 1〜9・0：シーン（下の段は実写風の動画） ／ C：自動切替 ／ T：文字 ／ Q：QRコード ／ F：全画面 ／ H：このメニュー（マウスを止めると自動で消えます）</div>
 </div>
 <script>
 (() => {
@@ -667,12 +685,19 @@
   document.getElementById('b-cycle').onclick = () => setCycle(cycleSec ? 0 : 300);
   document.getElementById('b-text').onclick = () => { ov.hidden = !ov.hidden; if (!ov.hidden && !title && !clockOn) { document.getElementById('ov-clock').hidden = false; } };
   document.getElementById('b-full').onclick = toggleFull;
+  /* ---------- 右下の局名・QRコード ---------- */
+  const qrbox = document.getElementById('qrbox'), bQr = document.getElementById('b-qr');
+  qrbox.querySelector('img').onerror = () => { qrbox.hidden = true; bQr.classList.remove('on'); };
+  function setQr(on) { qrbox.hidden = !on; bQr.classList.toggle('on', on); }
+  setQr(q.get('qr') !== '0');
+  bQr.onclick = () => setQr(qrbox.hidden);
   function toggleFull() { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => {}); }
   addEventListener('keydown', e => {
     const i = e.key === '0' ? 10 : Number(e.key);
     if (i >= 1 && i <= Math.min(10, ORDER.length)) setScene(ORDER[i - 1], true);
     else if (e.key === 'c' || e.key === 'C') setCycle(cycleSec ? 0 : 300);
     else if (e.key === 't' || e.key === 'T') document.getElementById('b-text').click();
+    else if (e.key === 'q' || e.key === 'Q') bQr.click();
     else if (e.key === 'f' || e.key === 'F') toggleFull();
     else if (e.key === 'h' || e.key === 'H') { menuLocked = !menuLocked; menu.classList.toggle('hide', menuLocked); }
   });
