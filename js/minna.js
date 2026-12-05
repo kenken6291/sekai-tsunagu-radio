@@ -135,7 +135,7 @@
       gain = ctx.createGain();
       srcNode.connect(gain);
       gain.connect(ctx.destination);
-      gain.connect(A.recDest);   // 録音アーカイブへ
+      gain.connect(A.mix || A.recDest);   // 録音アーカイブ・配信へ（リミッター経由）
     }
     return ctx;
   }

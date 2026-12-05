@@ -2,6 +2,10 @@
  * audio.js — マイク入力（途切れに強いVAD）/ WAV化 / TTS再生キュー / アーカイブ録音 / Gemini Live セッション
  * v1.2.0 みんなのラジオ局の曲を流している間のマイク抑止（musicHold）・TTS再生イベント（BGMの音量を下げる用）
  * v1.3.0 音声配信：Streamer（主催者：数秒ごとの区切りを作る）/ StreamPlayer（リスナー：区切りを途切れなくつないで再生）
+ * v1.4.0（アプリ v1.10.0）雑音対策
+ *        ・マイク・曲・読み上げを「ミックス」→「リミッター」を通してから録音・配信へ（重なって音が割れる＝バリバリ音を防ぐ）
+ *        ・配信／録音の音声をモノラルにし、配信の音質を 32kbps→48kbps に（曲のザラザラ音を減らす）
+ *        ・区切りを少し重ねて録り、聴く側で波形を照らし合わせて重ねて溶かす（6秒ごとのプツッという音を防ぐ）
  */
 (function () {
   const TARGET_RATE = 16000;
@@ -26,10 +30,21 @@
   const Audio = {
     ctx: null,
     recDest: null,
+    mix: null,      // 録音・配信に入れる音はすべてここへつなぐ（→ リミッター → recDest）
     async ensureCtx() {
       if (!this.ctx) {
         this.ctx = new (window.AudioContext || window.webkitAudioContext)();
         this.recDest = this.ctx.createMediaStreamDestination();
+        // モノラルにまとめる（同じビットレートでも音がきれいになる）
+        try { this.recDest.channelCount = 1; this.recDest.channelCountMode = 'explicit'; } catch (e) {}
+        // マイク＋曲＋読み上げが重なっても音が割れないよう、リミッターを通す
+        this.mix = this.ctx.createGain(); this.mix.gain.value = 0.9;
+        try {
+          const lim = this.ctx.createDynamicsCompressor();
+          lim.threshold.value = -6; lim.knee.value = 4; lim.ratio.value = 20;
+          lim.attack.value = 0.003; lim.release.value = 0.25;
+          this.mix.connect(lim); lim.connect(this.recDest);
+        } catch (e) { this.mix.connect(this.recDest); }
         // 何も鳴っていない時でも録音・配信の音声が途切れないよう、無音の音源を常につないでおく
         // （つながっていないと MediaRecorder が中身の無いファイルを作り、聴く側で再生できなくなる）
         try {
@@ -128,7 +143,7 @@
       this.node = new AudioWorkletNode(ctx, 'tap');
       this.mute = ctx.createGain(); this.mute.gain.value = 0;
       this.src.connect(this.node); this.node.connect(this.mute); this.mute.connect(ctx.destination);
-      this.src.connect(Audio.recDest); // アーカイブ録音へ
+      this.src.connect(Audio.mix); // アーカイブ録音・配信へ（リミッター経由）
       this.node.port.onmessage = e => this._frame(e.data, ctx.sampleRate);
       this.running = true; this._reset();
       this._setState('listening');
@@ -241,7 +256,7 @@
       for (let i = 0; i < i16.length; i++) ch[i] = i16[i] / 32768;
       return new Promise(res => {
         const s = ctx.createBufferSource(); s.buffer = buf;
-        s.connect(ctx.destination); s.connect(Audio.recDest);
+        s.connect(ctx.destination); s.connect(Audio.mix);
         s.onended = res; this.cur = s; s.start();
       });
     },
@@ -266,7 +281,7 @@
       await Audio.ensureCtx();
       const types = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'];
       const mime = types.find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || '';
-      this.rec = new MediaRecorder(Audio.recDest.stream, mime ? { mimeType: mime, audioBitsPerSecond: 48000 } : undefined);
+      this.rec = new MediaRecorder(Audio.recDest.stream, mime ? { mimeType: mime, audioBitsPerSecond: 64000 } : undefined);
       this.chunks = [];
       this.rec.ondataavailable = e => { if (e.data && e.data.size) this.chunks.push(e.data); };
       this.rec.start(1000);
@@ -442,14 +457,17 @@
       return peak;
     },
     _newRec() {
-      const opt = this.mime ? { mimeType: this.mime, audioBitsPerSecond: 32000 } : { audioBitsPerSecond: 32000 };
+      const opt = this.mime ? { mimeType: this.mime, audioBitsPerSecond: 48000 } : { audioBitsPerSecond: 48000 };
       const r = new MediaRecorder(Audio.recDest.stream, opt);
       const chunks = [], seq = this.seq++, t0 = performance.now(), epoch = this.epoch;
+      r._t0 = t0;
       r.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
       r.onstop = () => {
         const type = (r.mimeType || this.mime || 'audio/webm');
         const blob = new Blob(chunks, { type });
-        if (blob.size && this.onSegment) this.onSegment({ blob, seq, epoch, mime: type.split(';')[0], durMs: Math.round(performance.now() - t0) });
+        // durMs = 次の区切りが始まるまでの時間（聴く側はこの間隔で並べ、はみ出した分を重ねて溶かす）
+        const durMs = Math.round(r._step || (performance.now() - t0));
+        if (blob.size && this.onSegment) this.onSegment({ blob, seq, epoch, mime: type.split(';')[0], durMs });
       };
       r.start();
       return r;
@@ -458,7 +476,11 @@
       if (!this.active) return;
       const old = this.cur;
       this.cur = this._newRec();
-      if (old && old.state !== 'inactive') old.stop();
+      if (old && old.state !== 'inactive') {
+        old._step = this.cur._t0 - old._t0;
+        // 少し遅れて止める＝次の区切りと 0.25 秒ほど重なる（聴く側で波形を照らし合わせ、そこで溶かしてつなぐ）
+        setTimeout(() => { if (old.state !== 'inactive') old.stop(); }, 250);
+      }
     },
     stop() {
       clearInterval(this.timer); this.timer = 0;
@@ -473,6 +495,33 @@
    *  届いた区切りを順番にデコードし、すき間なく予約再生する（境目は数msのクロスフェード）
    *  デコードできない形式（一部のiPhoneでwebmなど）は <audio> で順番に再生する
    * ========================================================= */
+  /**
+   * 区切り a の終わりと、次の区切り b の頭が、どこで重なるかを波形で探す
+   *  戻り値 { pos: b の先頭が a のどの位置（サンプル）に当たるか, h: b の頭で飛ばすサンプル数 } / 見つからなければ null
+   */
+  function alignSeg(a, b, sr, step) {
+    const h = Math.round(0.02 * sr);                  // 録り始めの不安定な部分は使わない
+    const win = Math.round(0.03 * sr);
+    if (b.length < h + win) return null;
+    const p0 = Math.round((step > 0.5 ? step : a.length / sr - 0.15) * sr);   // b の先頭がありそうな位置
+    const lo = Math.round(-0.2 * sr), hi = Math.round(0.15 * sr), D = 4;
+    let eb = 0; for (let i = 0; i < win; i += D) eb += b[h + i] * b[h + i];
+    if (eb / (win / D) < 1e-6) return null;            // 無音は照らし合わせられない
+    const ncc = (L, stp) => {
+      const s0 = p0 + L + h; if (s0 < 0 || s0 + win > a.length) return -2;
+      let xy = 0, xx = 0, yy = 0;
+      for (let i = 0; i < win; i += stp) { const x = a[s0 + i], y = b[h + i]; xy += x * y; xx += x * x; yy += y * y; }
+      return xy / Math.sqrt(xx * yy + 1e-12);
+    };
+    let best = -2, bl = 0;
+    for (let L = lo; L <= hi; L += D) { const n = ncc(L, D); if (n > best) { best = n; bl = L; } }
+    if (best < 0.5) return null;
+    let fb = -2, fl = bl;
+    for (let L = bl - D; L <= bl + D; L++) { const n = ncc(L, 1); if (n > fb) { fb = n; fl = L; } }
+    if (fb < 0.8) return null;
+    return { pos: p0 + fl, h };
+  }
+
   class StreamPlayer {
     constructor() { this.ctx = null; this.out = null; this.next = 0; this.chain = Promise.resolve(); this.volume = 1; this.fallbackQ = []; this.el = null; this.onState = null; this.decodeFailed = false; this.segCount = 0; this.silentRun = 0; this.failCount = 0; }
     /** 届いた区切りが続けて無音か（主催者のマイクOFF・YouTubeの曲だけ、など） */
@@ -500,7 +549,7 @@
         try {
           const buf = await this.ctx.decodeAudioData(u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength));
           this.failCount = 0;
-          return this._schedule(buf);
+          return this._schedule(buf, Number(seg.dur || seg.durMs || 0) / 1000);
         } catch (e) {
           // 1区切りだけ壊れていることもあるので、3回続けて読めない時だけ <audio> 再生に切り替える
           this.failCount = (this.failCount || 0) + 1;
@@ -512,24 +561,55 @@
       }
       this._fallback(new Blob([u8], { type: seg.mime || 'audio/webm' }));
     }
-    _schedule(buf) {
+    _schedule(buf, step) {
       const ctx = this.ctx, now = ctx.currentTime;
       // 無音チェック（間引いて最大値を見る）
       const ch = buf.getChannelData(0); let peak = 0;
       for (let i = 0; i < ch.length; i += 32) { const v = Math.abs(ch[i]); if (v > peak) peak = v; }
       this.segCount++; this.silentRun = peak < 0.003 ? this.silentRun + 1 : 0;
       if (this.next - now > 20) return;               // 20秒以上たまったら捨てて追いつく
-      if (this.next < now + 0.05) {                    // 途切れた（初回・電波が悪い）→ 3.5秒ためてから再開（途切れにくくする）
-        this.next = now + 3.5;
-        this.onState && this.onState('buffering');
+      const sr = buf.sampleRate, d = buf.duration, X = 0.03;
+      // 区切りどうしは主催者側で少し重ねて録っている。前の区切りの終わりと、この区切りの頭の波形を照らし合わせて
+      // ぴったり重なる位置を探し、そこで溶かしてつなぐ（境目で音量が落ちたり、音がずれて「プツッ」となるのを防ぐ）
+      const p = this.prev;
+      let t = 0, off = 0, aligned = false;
+      if (p && p.end > now + 0.1) {
+        const r = alignSeg(p.data, ch, sr, step);
+        if (r) {
+          off = r.h / sr; t = p.t0 + (r.pos + r.h) / sr;
+          aligned = t > now + 0.03 && t + X < p.end;
+        } else if (step > 0.5 && peak < 0.02) {
+          // ほぼ無音でも照らし合わせられない時は、間隔どおりに並べる（無音ならずれても聞こえない）
+          off = Math.min(0.02, d / 4); t = p.t0 + step + off;
+          aligned = t > now + 0.03 && t + X < p.end;
+        }
+      }
+      if (!aligned) {
+        off = 0;
+        if (this.next < now + 0.05) {                  // 途切れた（初回・電波が悪い）→ 3.5秒ためてから再開（途切れにくくする）
+          this.next = now + 3.5; this.prev = null;
+          this.onState && this.onState('buffering');
+        }
+        t = this.next;
       }
       const src = ctx.createBufferSource(); src.buffer = buf;
-      const g = ctx.createGain(); const f = 0.008, t = this.next, d = buf.duration;
-      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(1, t + f);
-      g.gain.setValueAtTime(1, Math.max(t + f, t + d - f)); g.gain.linearRampToValueAtTime(0, t + d);
+      const g = ctx.createGain();
+      if (aligned) {
+        // 前の区切りを消しながら、この区切りを上げる
+        try {
+          p.g.gain.cancelScheduledValues(t); p.g.gain.setValueAtTime(1, t); p.g.gain.linearRampToValueAtTime(0, t + X);
+          p.src.stop(t + X + 0.01);
+        } catch (e) {}
+        g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(1, t + X);
+      } else {
+        g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(1, t + 0.005);
+      }
+      const end = t + (d - off);
+      g.gain.setValueAtTime(1, Math.max(t + X, end - 0.005)); g.gain.linearRampToValueAtTime(0, end);
       src.connect(g); g.connect(this.out);
-      src.start(t);
-      this.next = t + d;
+      src.start(t, off);
+      this.prev = { data: ch, t0: t - off, g, src, end };
+      this.next = end;
       this.onState && this.onState('playing');
     }
     _fallback(blob) {
@@ -554,7 +634,7 @@
     stop() {
       this.running = false;
       try { this.out && this.out.disconnect(); } catch (e) {}
-      this.out = null; this.next = 0; this.chain = Promise.resolve();
+      this.out = null; this.next = 0; this.prev = null; this.chain = Promise.resolve();
       if (this.el) { try { this.el.pause(); } catch (e) {} this.el = null; }
       this.fallbackQ.forEach(u => URL.revokeObjectURL(u)); this.fallbackQ = [];
       this.decodeFailed = false;

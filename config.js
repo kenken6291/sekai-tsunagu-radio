@@ -5,7 +5,7 @@
  */
 window.APP_CONFIG = {
   APP_NAME: 'せかいつなぐラジオ',
-  VERSION: 'v1.9.0',
+  VERSION: 'v1.10.0',
 
   // GAS ウェブアプリURL（https://script.google.com/macros/s/xxxx/exec）
   GAS_URL: 'https://script.google.com/macros/s/AKfycbyvP5aMvll0-0wVq6qzE1ydyxN8DMqaBEIQcLd9cUR8H00_Gauo9zDVDZL88HAXWMg3/exec',
