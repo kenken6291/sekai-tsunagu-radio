@@ -11,6 +11,7 @@
  *  ・曲が始まったら、番組の字幕に「🎵 いま流れている曲」を知らせる（聴いている人は「🎧 一緒に聴く」で再生）
  *  ・v1.3.0（アプリ v1.7.0）みんなのラジオ局の「番組表」の順番（曲・ポッドキャスト・掛け合いトーク）で流せるように
  *           掛け合い（台本のブロック）は、みんなのラジオ局の GAS（script_tts）で声にして流す（録音にも入る）
+ *  ・v1.4.0（アプリ v1.9.0）🔁 リピート：最後まで流したら最初から再スタートして繰り返す（シャッフル時は並べ直す）
  */
 (function () {
   const C = window.APP_CONFIG;
@@ -84,11 +85,26 @@
     route: '',          // 'graph'（録音に入る）/ 'plain'（スピーカーのみ）/ 'yt'
     tts: false,
     volume: M.VOLUME,
-    opts: Object.assign({ hold: true, holdPod: true, duck: true, notify: true, autonext: true }, (() => {
+    opts: Object.assign({ hold: true, holdPod: true, duck: true, notify: true, autonext: true, repeat: true }, (() => {
       try { return JSON.parse(localStorage.getItem(OPTS_KEY) || '{}'); } catch (e) { return {}; }
     })())
   };
   const urlCache = new Map();
+  let failRun = 0;        // 続けて再生に失敗した数（全部ダメなときにリピートで空回りしないため）
+  let shuffled = false;   // シャッフルで始めた再生リストか（リピート時に並べ直す）
+
+  /** 次に流す番号。最後まで来たら、リピートONなら最初へ（-1 = もう無い） */
+  function nextIndex(i) {
+    if (i + 1 < state.queue.length) return i + 1;
+    if (!state.opts.repeat || !state.queue.length) return -1;
+    if (shuffled && state.queue.length > 2) {
+      const last = state.queue[state.queue.length - 1];
+      const q = state.queue;
+      for (let k = q.length - 1; k > 0; k--) { const j = Math.floor(Math.random() * (k + 1)); [q[k], q[j]] = [q[j], q[k]]; }
+      if (q[0] === last) { const j = 1 + Math.floor(Math.random() * (q.length - 1)); [q[0], q[j]] = [q[j], q[0]]; }
+    }
+    return 0;
+  }
 
   function toast(m, t) { (state.hooks.toast || console.log)(m, t); }
 
@@ -293,14 +309,17 @@
       }
       if (seq !== playSeq) return;
       applyVolume(); setHold(); renderNow(); prefetchNext();
+      failRun = 0;
       if (state.route !== 'graph') toast(state.route === 'yt' ? '▶ YouTubeで再生中（録音アーカイブには入りません）' : '▶ 再生中（このURLは録音アーカイブに入りません）');
       if (state.hooks.onTrackStart && t.kind !== 'talk') state.hooks.onTrackStart(t, { notify: state.opts.notify });
     } catch (e) {
       if (seq !== playSeq) return;
       console.warn('[minna] 再生失敗', e);
       toast(`「${t.title}」を再生できませんでした：${e.message || e}`, 'err');
-      if (state.opts.autonext && i + 1 < state.queue.length) setTimeout(() => { if (seq === playSeq) playIndex(i + 1); }, 800);
-      else stop(true);
+      failRun++;
+      const n = nextIndex(i);
+      if (state.opts.autonext && n >= 0 && failRun < state.queue.length) setTimeout(() => { if (seq === playSeq) playIndex(n); }, 800);
+      else { stop(true); if (failRun >= state.queue.length && state.queue.length > 1) toast('再生できる音声がないため、リピートを止めました', 'err'); failRun = 0; }
     }
   }
 
@@ -356,7 +375,9 @@
             if (state.route !== 'yt' || !state.cur) return;
             toast(`「${state.cur.title}」はYouTubeの設定で埋め込み再生できません`, 'err');
             const i = state.idx;
-            if (state.opts.autonext && i + 1 < state.queue.length) playIndex(i + 1); else stop(true);
+            failRun++;
+            const n = nextIndex(i);
+            if (state.opts.autonext && n >= 0 && failRun < state.queue.length) playIndex(n); else { stop(true); failRun = 0; }
           }
         }
       });
@@ -370,7 +391,9 @@
 
   function onEnded() {
     if (!state.playing) return;
-    if (state.opts.autonext && state.idx + 1 < state.queue.length) playIndex(state.idx + 1);
+    const n = state.opts.autonext ? nextIndex(state.idx) : -1;
+    if (n === 0 && state.queue.length > 1) toast('🔁 最後まで流したので、最初からもう一度流します');
+    if (n >= 0) playIndex(n);
     else { stop(true); toast('🎵 再生リストの最後まで流しました'); }
   }
 
@@ -556,6 +579,7 @@
     }
     if (!q.length) return toast('流せる音声がありません', 'err');
     state.queue = q;
+    shuffled = !!shuffle; failRun = 0;
     closeDlg();
     playIndex(from || 0);
   }
@@ -622,7 +646,10 @@
       else openDlg();
     };
     $('#minna-btn-prev').onclick = () => { if (state.queue.length) playIndex(Math.max(0, state.idx - 1)); };
-    $('#minna-btn-next').onclick = () => { if (state.idx + 1 < state.queue.length) playIndex(state.idx + 1); else toast('次の曲はありません'); };
+    $('#minna-btn-next').onclick = () => { const n = nextIndex(state.idx); if (n >= 0) playIndex(n); else toast('次の曲はありません（🔁 リピートをONにすると最初に戻ります）'); };
+    const rep = $('#minna-btn-repeat');
+    const showRep = () => { rep.classList.toggle('primary', !!state.opts.repeat); rep.setAttribute('aria-pressed', state.opts.repeat ? 'true' : 'false'); rep.title = state.opts.repeat ? '🔁 リピート ON：最後まで流したら最初から繰り返します（押すとOFF）' : '🔁 リピート OFF：最後まで流したら止まります（押すとON）'; const c = $('#minna-opt-repeat'); if (c) c.checked = !!state.opts.repeat; };
+    rep.onclick = () => { state.opts.repeat = !state.opts.repeat; try { localStorage.setItem(OPTS_KEY, JSON.stringify(state.opts)); } catch (e) {} showRep(); toast(state.opts.repeat ? '🔁 リピート ON：最後まで流したら最初から繰り返します' : '🔁 リピート OFF', 'ok'); };
     $('#minna-btn-stop').onclick = () => stop();
     const vol = $('#minna-vol');
     vol.value = Math.round(state.volume * 100);
@@ -655,15 +682,16 @@
     $('#minna-q').oninput = renderList;
     $('#minna-btn-all').onclick = () => startList(currentList(), 0);
     $('#minna-btn-shuffle').onclick = () => startList(currentList(), 0, true);
-    [['hold', '#minna-opt-hold'], ['holdPod', '#minna-opt-holdpod'], ['duck', '#minna-opt-duck'], ['notify', '#minna-opt-notify'], ['autonext', '#minna-opt-autonext']].forEach(([k, sel]) => {
+    [['hold', '#minna-opt-hold'], ['holdPod', '#minna-opt-holdpod'], ['duck', '#minna-opt-duck'], ['notify', '#minna-opt-notify'], ['autonext', '#minna-opt-autonext'], ['repeat', '#minna-opt-repeat']].forEach(([k, sel]) => {
       const el = $(sel);
       el.checked = !!state.opts[k];
       el.onchange = () => {
         state.opts[k] = el.checked;
         try { localStorage.setItem(OPTS_KEY, JSON.stringify(state.opts)); } catch (e) {}
-        setHold(); applyVolume();
+        setHold(); applyVolume(); showRep();
       };
     });
+    showRep();
     $$('.minna-app-link').forEach(a => a.href = M.APP_URL);
     renderLoginState();
     renderNow();

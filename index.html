@@ -30,7 +30,7 @@
       <span class="logo">🌏📻</span>
       <div>
         <div class="brand-name">せかいつなぐラジオ</div>
-        <div class="brand-sub"><span id="app-version">v1.8.0</span> · <span id="bg-label">🌏 3D地球儀</span></div>
+        <div class="brand-sub"><span id="app-version">v1.9.0</span> · <span id="bg-label">🌏 3D地球儀</span></div>
       </div>
     </div>
     <div class="header-chips">
@@ -288,6 +288,7 @@
                   <button class="btn sm primary" id="minna-btn-play" type="button" title="再生／一時停止">▶</button>
                   <button class="btn sm" id="minna-btn-next" type="button" title="次へ">⏭</button>
                   <button class="btn sm ghost" id="minna-btn-stop" type="button" title="停止">⏹</button>
+                  <button class="btn sm" id="minna-btn-repeat" type="button" title="リピート" aria-pressed="false">🔁</button>
                   <span id="minna-now-time" class="hint">--:--</span>
                   <label class="minna-vol" title="曲の音量">🔊<input type="range" id="minna-vol" min="0" max="100" step="1"></label>
                 </div>
@@ -303,7 +304,7 @@
   </main>
 
   <footer class="app-footer">
-    <span>せかいつなぐラジオ <b id="footer-version">v1.8.0</b></span>
+    <span>せかいつなぐラジオ <b id="footer-version">v1.9.0</b></span>
     <button class="link" id="link-terms-footer">利用規約・免責事項</button>
     · <a class="gw-foot-link" href="https://kenken6291.github.io/sekai-zatsudan/?utm_source=sekai-tsunagu-radio&utm_medium=footer" target="_blank" rel="noopener">🌏 姉妹サイト：せかいザツダン</a>
   </footer>
@@ -518,6 +519,7 @@
         <label class="check"><input type="checkbox" id="minna-opt-duck"> 翻訳の読み上げ中は曲の音量を下げる</label>
         <label class="check"><input type="checkbox" id="minna-opt-notify"> 曲が始まったら字幕で曲名を知らせる（聴いている人は「🎧 一緒に聴く」で再生できます）</label>
         <label class="check"><input type="checkbox" id="minna-opt-autonext"> 終わったら続けて次を流す</label>
+        <label class="check"><input type="checkbox" id="minna-opt-repeat"> 🔁 最後まで流したら、最初から再スタートして繰り返す（番組表・再生リスト。シャッフルのときは並べ直します）</label>
         <p class="hint">※ Google Drive の音声は「⏺ 録音してアーカイブ」に一緒に録音されます。YouTube 登録の曲は埋め込み再生のため録音には入りません。<br>※ 「📋 番組表」を選ぶと、みんなのラジオ局のスタジオで作った番組表の順番で流せます。掛け合い（掛1-2 など）はその場で声にして流します（少し待ち時間があります）。<br>※ 配信・録音してよい音源（自作曲・AI作曲・許可を得た曲など）だけを流してください。</p>
       </div>
       <div class="dlg-actions">
