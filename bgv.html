@@ -5,13 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>せかいつなぐラジオ BGV（OBS用の背景映像）</title>
 <!--
-  bgv.html — OBS で流す背景映像（BGV）v1.3.0
+  bgv.html — OBS で流す背景映像（BGV）v1.3.1
   ・6つのシーン：レコード／焚き火／夕焼けの湖／雨の夜の窓／月夜の海／オーロラ
   ・実写風の動画シーン（Gemini/Veo で作った mp4 を assets/bgv/ に置く）：
       森の木漏れ日 forest.mp4 ／ 波打ち際 beach.mp4 ／ 渓流 stream.mp4 ／
       雪の夜 snow.mp4 ／ 桜 sakura.mp4 ／ 星空の山 stars.mp4
     8秒ほどの短い動画でも、2枚を重ねて溶かしながら繰り返すので継ぎ目が目立ちません。
     ファイルがまだ無いシーンのボタンは薄く表示され、自動切替でも飛ばします。
+  ・v1.3.1 動画が黒いまま映らないことがある不具合を修正（動画を丸ごと読み込んでから流す・読み込み中は「読み込み中…」と表示）
   ・v1.3.0 左上に「いま流れている曲・エピソードの題名」を表示（N キーで表示／非表示）
   ・v1.2.1 動画が止まることがある不具合を修正（ウィンドウが隠れても止まらない／止まったら自動で再生し直す）
   ・v1.2.0 右下に「せかいつなぐラジオ（World Connect Radio）」と QR コード（assets/qr.png）を表示
@@ -594,23 +595,51 @@
   const vEls = [document.getElementById('va'), document.getElementById('vb')];
   const vmsg = document.getElementById('vmsg');
   const XFADE = 1.5;
+  // 動画は最初に丸ごと読み込んでから流す（少しずつ読みながらだと、回線が遅いと途中で止まる・黒くなる）
+  // 一度読んだ動画は覚えておくので、シーンを戻した時はすぐ流れる
+  const blobCache = {};
+  function loadVideo(src) {
+    if (!blobCache[src]) {
+      blobCache[src] = fetch(src).then(r => {
+        if (r.status === 404) throw Object.assign(new Error('missing'), { missing: true });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.blob();
+      }).then(b => URL.createObjectURL(b)).catch(e => {
+        delete blobCache[src];
+        if (e.missing) throw e;
+        return src;                       // 丸ごと読めない環境（file:// など）は、そのまま流す
+      });
+    }
+    return blobCache[src];
+  }
+  function showVmsg(lines) {
+    vmsg.textContent = '';
+    lines.forEach((t, i) => { if (i) vmsg.append(document.createElement('br')); vmsg.append(t); });
+    vmsg.hidden = false;
+  }
   function sceneVideo(file) {
     return () => {
-      let active = 0, swapping = false, alive = true, swapTimer = 0;
-      let lastT = -1, stuck = 0, reloads = 0;
+      let active = 0, swapping = false, alive = true, swapTimer = 0, ready = false;
+      let lastT = -1, stuck = 0;
       const src = VIDEO_DIR + file;
-      vEls.forEach(v => { v.onerror = null; v.onended = null; v.classList.remove('show'); v.pause(); v.src = src; v.load(); });
-      vEls[0].onerror = () => {
-        if (!alive) return;
-        vmsg.hidden = false;
-        vmsg.textContent = '';
-        vmsg.append('この動画ファイルがまだありません', document.createElement('br'), src,
-          document.createElement('br'), '（Gemini で作った mp4 をこの名前で置いてください）');
-      };
-      // 万一つなぎ損ねて最後まで行っても、止まらず頭から再生し直す
-      vEls.forEach((v, i) => { v.onended = () => { if (alive && i === active && !swapping) { v.currentTime = 0; tryPlay(v); } }; });
+      vEls.forEach(v => { v.onerror = null; v.onended = null; v.classList.remove('show'); v.pause(); v.removeAttribute('src'); v.load(); });
+      const loadingT = setTimeout(() => { if (alive && !ready) showVmsg(['動画を読み込み中…']); }, 800);
       function tryPlay(v) { const p = v.play(); return p ? p.catch(() => {}) : Promise.resolve(); }
-      vEls[0].play().then(() => { if (alive) vEls[0].classList.add('show'); }).catch(() => {});
+      loadVideo(src).then(url => {
+        if (!alive) return;
+        vEls.forEach(v => { v.src = url; v.load(); });
+        vEls[0].onerror = () => {
+          if (!alive) return;
+          showVmsg(['この動画を再生できませんでした', src, '（ページを読み込み直すか、別のシーンを選んでください）']);
+        };
+        // 万一つなぎ損ねて最後まで行っても、止まらず頭から再生し直す
+        vEls.forEach((v, i) => { v.onended = () => { if (alive && i === active && !swapping) { v.currentTime = 0; tryPlay(v); } }; });
+        vEls.forEach(v => v.addEventListener('timeupdate', check));
+        vEls[0].play().then(() => { if (alive) { ready = true; vmsg.hidden = true; vEls[0].classList.add('show'); } }).catch(() => {});
+      }).catch(() => {
+        if (!alive) return;
+        showVmsg(['この動画ファイルがまだありません', src, '（Gemini で作った mp4 をこの名前で置いてください）']);
+      });
       // つなぎ（クロスフェード）の判定。描画ループとは別に、タイマーと timeupdate からも呼ぶ
       // ＝ウィンドウが隠れて描画が止まっても、動画は止まらない
       function check() {
@@ -630,21 +659,19 @@
           });
         }
       }
-      vEls.forEach(v => v.addEventListener('timeupdate', check));
       // 見張り役：1秒ごとに「止まっていないか」を確認し、止まっていたら再生し直す
       const watchdog = setInterval(() => {
         if (!alive) return;
         check();
         const a = vEls[active];
         if (swapping || !a.duration) return;
-        if (a.paused || a.ended) { if (a.ended) a.currentTime = 0; tryPlay(a); a.classList.add('show'); }
+        if (a.paused || a.ended) { if (a.ended) a.currentTime = 0; tryPlay(a); }
+        if (!ready && !a.paused && a.currentTime > 0) { ready = true; vmsg.hidden = true; }
+        if (ready) a.classList.add('show');
         if (Math.abs(a.currentTime - lastT) < 0.01) {
-          if (++stuck >= 4) {
-            // 4秒以上進まない（通信のつまり等）→ 読み込み直して続きから再生
-            stuck = 0;
-            if (reloads++ < 20) { const t = a.currentTime; a.load(); a.currentTime = t; tryPlay(a); }
-          }
-        } else { stuck = 0; reloads = 0; }
+          // 8秒以上進まない時だけ、少し巻き戻して再生し直す（読み込み直しはしない＝黒くならない）
+          if (++stuck >= 8) { stuck = 0; a.currentTime = Math.max(0, a.currentTime - 0.1); tryPlay(a); }
+        } else stuck = 0;
         lastT = a.currentTime;
       }, 1000);
       function draw() {
@@ -653,7 +680,7 @@
       }
       function stop() {
         alive = false; vmsg.hidden = true;
-        clearInterval(watchdog); clearTimeout(swapTimer);
+        clearInterval(watchdog); clearTimeout(swapTimer); clearTimeout(loadingT);
         vEls.forEach(v => { v.removeEventListener('timeupdate', check); v.onerror = null; v.onended = null; v.classList.remove('show'); v.pause(); });
       }
       return { draw, stop };
