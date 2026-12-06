@@ -44,11 +44,46 @@ Static tripod shot, photorealistic night sky. A starry Milky Way sky slowly movi
 
 ---
 
+# 上の段のシーン（bgv.html v1.4.0 から）
+今は絵で描いて動かしているシーンです。動画を置くと実写風の動画に変わり、置かなければ今までの絵のまま流れます。
+
+## 🔥 焚き火 → `fire.mp4`
+```
+Static tripod shot, photorealistic. A cozy campfire burning at night in a quiet forest clearing. Warm orange flames flickering gently, glowing embers, small sparks rising slowly into the dark. Logs arranged in a circle of stones, soft firelight on the ground. Calm, warm, relaxing atmosphere. No camera movement, no people, no text. 16:9, cinematic, 4K look.
+```
+
+## 🌅 夕焼けの湖 → `lake.mp4`
+```
+Static tripod shot, photorealistic. A calm lake at sunset surrounded by distant mountains and forest silhouettes. The orange and pink sky reflects on the still water, gentle ripples shimmering, thin clouds drifting slowly. A few birds far away. Peaceful and slow. No camera movement, no people, no boats, no text. 16:9, cinematic, 4K look.
+```
+
+## 🌧 雨の夜の窓 → `rain.mp4`
+```
+Static tripod shot, photorealistic. View through a window on a rainy night. Raindrops sliding slowly down the glass, soft blurry city lights and street lamps glowing in warm colors outside (bokeh). Cozy dark room, quiet and calm mood. No camera movement, no people, no readable signs, no text. 16:9, cinematic, 4K look.
+```
+
+## 🌙 月夜の海 → `ocean.mp4`
+```
+Static tripod shot, photorealistic night seascape. A full moon shining above a calm ocean, a silver path of moonlight glittering on the gentle waves. Soft clouds passing slowly, stars in the dark blue sky, waves softly washing in. Quiet and peaceful. No camera movement, no people, no boats, no text. 16:9, cinematic, 4K look.
+```
+
+## 🌌 オーロラ → `aurora.mp4`
+```
+Static tripod shot, photorealistic. Green and purple northern lights slowly dancing across a starry night sky above snowy mountains and a frozen lake in the Arctic. Soft curtains of aurora gently waving, stars twinkling. Calm and magical atmosphere. No camera movement, no people, no text. 16:9, cinematic, 4K look.
+```
+
+---
+
 ## ファイルの置き場所（まとめ）
 ```
 sekai-tsunagu-radio/
 └─ assets/
    └─ bgv/
+      ├─ fire.mp4     ← 焚き火（無ければ絵のまま）
+      ├─ lake.mp4     ← 夕焼けの湖（無ければ絵のまま）
+      ├─ rain.mp4     ← 雨の夜の窓（無ければ絵のまま）
+      ├─ ocean.mp4    ← 月夜の海（無ければ絵のまま）
+      ├─ aurora.mp4   ← オーロラ（無ければ絵のまま）
       ├─ forest.mp4
       ├─ beach.mp4
       ├─ stream.mp4
@@ -56,5 +91,5 @@ sekai-tsunagu-radio/
       ├─ sakura.mp4
       └─ stars.mp4
 ```
-※ 全部そろっていなくても大丈夫です。無い動画のボタンは薄く表示され、自動切替でも飛ばします。
+※ 全部そろっていなくても大丈夫です。下の段の動画が無いときはボタンが薄く表示され、自動切替でも飛ばします。上の段は動画が無ければ今まで通りの絵で流れます。
 ※ 1本あたり 5〜20MB ほどなら GitHub にそのまま置けます（1ファイル100MBまで）。
