@@ -12,6 +12,7 @@
       雪の夜 snow.mp4 ／ 桜 sakura.mp4 ／ 星空の山 stars.mp4
     8秒ほどの短い動画でも、2枚を重ねて溶かしながら繰り返すので継ぎ目が目立ちません。
     ファイルがまだ無いシーンのボタンは薄く表示され、自動切替でも飛ばします。
+  ・v1.3.2 「動画を読み込み中…」の表示をやめた（読み込み中も前の画面のまま静かに待つ）
   ・v1.3.1 動画が黒いまま映らないことがある不具合を修正（動画を丸ごと読み込んでから流す・読み込み中は「読み込み中…」と表示）
   ・v1.3.0 左上に「いま流れている曲・エピソードの題名」を表示（N キーで表示／非表示）
   ・v1.2.1 動画が止まることがある不具合を修正（ウィンドウが隠れても止まらない／止まったら自動で再生し直す）
@@ -623,7 +624,7 @@
       let lastT = -1, stuck = 0;
       const src = VIDEO_DIR + file;
       vEls.forEach(v => { v.onerror = null; v.onended = null; v.classList.remove('show'); v.pause(); v.removeAttribute('src'); v.load(); });
-      const loadingT = setTimeout(() => { if (alive && !ready) showVmsg(['動画を読み込み中…']); }, 800);
+      const loadingT = 0; // v1.3.2 「動画を読み込み中…」の表示はなし
       function tryPlay(v) { const p = v.play(); return p ? p.catch(() => {}) : Promise.resolve(); }
       loadVideo(src).then(url => {
         if (!alive) return;
