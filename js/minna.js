@@ -413,6 +413,7 @@
     stopEngines();
     state.playing = false; state.paused = false; state.cur = null; state.route = '';
     setHold(); renderNow();
+    if (state.hooks.onStop) state.hooks.onStop();
     if (!silent) toast('⏹ 停止しました');
   }
 

@@ -10,6 +10,7 @@
  * v1.10.0 雑音対策（js/audio.js）：音割れ防止のリミッター・配信音質アップ（モノラル48kbps）・区切りの境目のプツッ音をなくす
  * v1.11.0 背景映像（bgv.html v1.2.0）の右下に「せかいつなぐラジオ（World Connect Radio）」と QR コード（assets/qr.png）を表示
  * v1.11.1 背景映像（bgv.html v1.2.1）の動画が止まることがある不具合を修正（ウィンドウが隠れても止まらない／止まったら自動で再生し直す）
+ * v1.12.0 背景映像（bgv.html v1.3.0）の左上に「いま流れている曲・エピソードの題名」を表示（同じブラウザなら即時、別のPC・OBSは ?room=番組ID で字幕から読む）
  */
 (function () {
   const C = window.APP_CONFIG;
@@ -123,7 +124,7 @@
     $$('.voice-select').forEach(s => s.innerHTML = VOICES.map(v => `<option>${v}</option>`).join(''));
     window.Background.init();
     bindAll();
-    if (window.Minna) window.Minna.init({ toast, mic: state.mic, onTrackStart: announceTrack });
+    if (window.Minna) window.Minna.init({ toast, mic: state.mic, onTrackStart: announceTrack, onStop: () => nowPlaying(null) });
     updateChips();
 
     const listenId = new URLSearchParams(location.search).get('listen');
@@ -556,7 +557,21 @@
   }
 
   /** 曲が始まったら番組の字幕でお知らせ（主催者のみ・設定でON） */
+  /**
+   * 背景映像（bgv.html）の左上に「いま流れている題名」を出すための知らせ
+   * 同じブラウザで開いた bgv.html へ即時に届ける（別のPC・OBSのブラウザソースは GAS の字幕から読む）
+   */
+  function nowPlaying(t) {
+    const text = !t ? '' : t.kind === 'podcast'
+      ? (t.showName ? t.showName + '「' + t.title + '」' : t.title)
+      : t.title + (t.artist ? ' / ' + t.artist : '');
+    const msg = { text, kind: t ? t.kind : '', ts: Date.now() };
+    try { localStorage.setItem('stradio_nowplaying', JSON.stringify(msg)); } catch (e) {}
+    try { const bc = new BroadcastChannel('stradio_nowplaying'); bc.postMessage(msg); bc.close(); } catch (e) {}
+  }
+
   async function announceTrack(t, o) {
+    nowPlaying(t);
     if (t.source === 'youtube' && Streamer.active) toast('⚠ YouTube登録の曲は音声配信に入りません。聴く人には「▶ YouTubeで一緒に聴く」が出ます（配信にも入れたい曲は、みんなのラジオ局で音声ファイルとして登録してください）', 'err');
     if (!state.room || !state.room.isOwner || !o.notify) return;
     const text = t.kind === 'podcast'
@@ -952,6 +967,8 @@
       try { await navigator.clipboard.writeText(url); toast('OBS用の画面URLをコピーしました。OBSの「ブラウザ」ソースに貼ってください', 'ok'); }
       catch (e) { prompt('OBSの「ブラウザ」ソースに貼るURL', url); }
     };
+    // 背景映像は番組IDつきで開く＝別のPCやOBSのブラウザソースでも「いま流れている題名」を表示できる
+    $('#btn-bgv').onclick = e => { e.currentTarget.href = 'bgv.html' + (state.room ? '?room=' + encodeURIComponent(state.room.roomId) : ''); };
     $('#btn-yt-guide').onclick = () => { openDlg('#dlg-guide'); const t = $('[data-guide=g6]'); if (t) t.click(); };
   }
 

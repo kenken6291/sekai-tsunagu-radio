@@ -30,7 +30,7 @@
       <span class="logo">🌏📻</span>
       <div>
         <div class="brand-name">せかいつなぐラジオ</div>
-        <div class="brand-sub"><span id="app-version">v1.11.1</span> · <span id="bg-label">🌏 3D地球儀</span></div>
+        <div class="brand-sub"><span id="app-version">v1.12.0</span> · <span id="bg-label">🌏 3D地球儀</span></div>
       </div>
     </div>
     <div class="header-chips">
@@ -304,7 +304,7 @@
   </main>
 
   <footer class="app-footer">
-    <span>せかいつなぐラジオ <b id="footer-version">v1.11.1</b></span>
+    <span>せかいつなぐラジオ <b id="footer-version">v1.12.0</b></span>
     <button class="link" id="link-terms-footer">利用規約・免責事項</button>
     · <a class="gw-foot-link" href="https://kenken6291.github.io/sekai-zatsudan/?utm_source=sekai-tsunagu-radio&utm_medium=footer" target="_blank" rel="noopener">🌏 姉妹サイト：せかいザツダン</a>
   </footer>
@@ -409,7 +409,7 @@
       <p class="hint">YouTube でライブ配信を始めたら「共有 → コピー」したURLを貼って <b>保存</b>。聴く画面に「📺 YouTube Liveでも配信中」が出て、そのまま見られます。<br>チャンネルのURL（youtube.com/channel/UC…）を貼っておくと、毎回貼り替えなくても配信中のライブが表示されます。※ @から始まるURLは使えません。</p>
       <div class="ctl-row small">
         <button class="btn sm" id="btn-obs-url" type="button">🖥 OBS用の画面URLをコピー</button>
-        <a class="btn sm" href="bgv.html" target="_blank" rel="noopener">🎬 背景映像（BGV）を開く</a>
+        <a class="btn sm" id="btn-bgv" href="bgv.html" target="_blank" rel="noopener">🎬 背景映像（BGV）を開く</a>
         <button class="btn sm ghost" id="btn-yt-guide" type="button">📖 YouTube Live のやり方</button>
       </div>
 
@@ -674,8 +674,9 @@
           </ol>
           <p class="hint">
             ・ウィンドウキャプチャの代わりに「ブラウザ」ソースに <code>https://kenken6291.github.io/sekai-tsunagu-radio/bgv.html?scene=fire&amp;ui=0</code> を貼ると、Chromeを開いておく必要もありません（幅1920・高さ1080）。<br>
-            ・URLの指定：<code>scene=</code> record／fire／lake／rain／ocean／aurora／forest／beach／stream／snow／sakura／stars、<code>title=番組名</code>（左上に ON AIR と番組名）、<code>clock=1</code>（時計）、<code>cycle=300</code>（300秒ごとにシーンを自動切替）、<code>ui=0</code>（メニューを隠す）、<code>qr=0</code>（右下の局名とQRコードを隠す）。<br>
-            ・<b>C</b> キーで5分ごとの自動切替、<b>T</b> キーで文字の表示／非表示、<b>Q</b> キーで右下の局名とQRコードの表示／非表示、<b>H</b> キーでメニューを固定して隠す。
+            ・URLの指定：<code>scene=</code> record／fire／lake／rain／ocean／aurora／forest／beach／stream／snow／sakura／stars、<code>title=番組名</code>（左上に ON AIR と番組名）、<code>clock=1</code>（時計）、<code>cycle=300</code>（300秒ごとにシーンを自動切替）、<code>ui=0</code>（メニューを隠す）、<code>qr=0</code>（右下の局名とQRコードを隠す）、<code>room=番組ID</code>（左上に「いま流れている題名」を表示。一般公開の番組）、<code>np=0</code>（題名を隠す）。<br>
+            ・<b>いま流れている題名</b>：スタジオと同じ Chrome で開けば、曲が変わるとすぐ左上に出ます。OBS の「ブラウザ」ソースや別のPCで使うときは、「🎬 背景映像（BGV）を開く」で開いたアドレス（<code>?room=…</code> つき）をコピーして貼ってください（15秒ごとに更新）。<br>
+            ・<b>C</b> キーで5分ごとの自動切替、<b>T</b> キーで文字の表示／非表示、<b>N</b> キーで題名の表示／非表示、<b>Q</b> キーで右下の局名とQRコードの表示／非表示、<b>H</b> キーでメニューを固定して隠す。
           </p>
         </div>
 
