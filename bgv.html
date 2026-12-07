@@ -12,7 +12,7 @@
       雪の夜 snow.mp4 ／ 桜 sakura.mp4 ／ 星空の山 stars.mp4
     8秒ほどの短い動画でも、2枚を重ねて溶かしながら繰り返すので継ぎ目が目立ちません。
     ファイルがまだ無いシーンのボタンは薄く表示され、自動切替でも飛ばします。
-  ・v1.4.0 上の段（焚き火 fire.mp4／夕焼けの湖 lake.mp4／雨の夜の窓 rain.mp4／月夜の海 ocean.mp4／オーロラ aurora.mp4）も、assets/bgv/ に動画を置けば実写風の動画で流れる（無ければ今まで通りの描画）
+  ・v1.4.0 上の段（レコード record.mp4／焚き火 fire.mp4／夕焼けの湖 lake.mp4／雨の夜の窓 rain.mp4／月夜の海 ocean.mp4／オーロラ aurora.mp4）も、assets/bgv/ に動画を置けば実写風の動画で流れる（無ければ今まで通りの描画）
   ・v1.3.2 「動画を読み込み中…」の表示をやめた（読み込み中も前の画面のまま静かに待つ）
   ・v1.3.1 動画が黒いまま映らないことがある不具合を修正（動画を丸ごと読み込んでから流す・読み込み中は「読み込み中…」と表示）
   ・v1.3.0 左上に「いま流れている曲・エピソードの題名」を表示（N キーで表示／非表示）
@@ -706,8 +706,8 @@
       if (b) { b.classList.add('missing'); b.title = '動画ファイル ' + VIDEO_DIR + VIDEOS[k] + ' がまだありません'; }
     });
   });
-  // 上の段（焚き火〜オーロラ）も、Gemini で作った mp4 を置けばそれを流す。無ければ今まで通りの描画のまま
-  const UPGRADE = { fire: 'fire.mp4', lake: 'lake.mp4', rain: 'rain.mp4', ocean: 'ocean.mp4', aurora: 'aurora.mp4' };
+  // 上の段（レコード〜オーロラ）も、Gemini で作った mp4 を置けばそれを流す。無ければ今まで通りの描画のまま
+  const UPGRADE = { record: 'record.mp4', fire: 'fire.mp4', lake: 'lake.mp4', rain: 'rain.mp4', ocean: 'ocean.mp4', aurora: 'aurora.mp4' };
   Object.keys(UPGRADE).forEach(k => {
     fetch(VIDEO_DIR + UPGRADE[k], { method: 'HEAD' }).then(r => {
       if (!r.ok) return;

@@ -47,6 +47,11 @@ Static tripod shot, photorealistic night sky. A starry Milky Way sky slowly movi
 # 上の段のシーン（bgv.html v1.4.0 から）
 今は絵で描いて動かしているシーンです。動画を置くと実写風の動画に変わり、置かなければ今までの絵のまま流れます。
 
+## 💿 レコード → `record.mp4`
+```
+Static tripod shot, photorealistic close-up. A vintage turntable playing a black vinyl record, spinning slowly and steadily. The tonearm and needle resting on the record, soft light reflecting on the grooves. Warm, dim, cozy room lighting with soft bokeh in the background. Calm, retro, relaxing atmosphere. No camera movement, no people, no hands, no readable label, no text. 16:9, cinematic, 4K look.
+```
+
 ## 🔥 焚き火 → `fire.mp4`
 ```
 Static tripod shot, photorealistic. A cozy campfire burning at night in a quiet forest clearing. Warm orange flames flickering gently, glowing embers, small sparks rising slowly into the dark. Logs arranged in a circle of stones, soft firelight on the ground. Calm, warm, relaxing atmosphere. No camera movement, no people, no text. 16:9, cinematic, 4K look.
@@ -79,6 +84,7 @@ Static tripod shot, photorealistic. Green and purple northern lights slowly danc
 sekai-tsunagu-radio/
 └─ assets/
    └─ bgv/
+      ├─ record.mp4   ← レコード（無ければ絵のまま）
       ├─ fire.mp4     ← 焚き火（無ければ絵のまま）
       ├─ lake.mp4     ← 夕焼けの湖（無ければ絵のまま）
       ├─ rain.mp4     ← 雨の夜の窓（無ければ絵のまま）
